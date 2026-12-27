@@ -1,0 +1,79 @@
+{% set report = extension.receivables() %}
+{% set tracked = report.tracked_outstanding() %}
+{% set untracked = report.untracked_balance() %}
+<style>
+  .ar-wrap table { width: 100%; }
+  .ar-wrap td.num, .ar-wrap th.num { text-align: right; }
+  .ar-overdue { color: #b91c1c; font-weight: 600; }
+  .ar-summary { width: auto !important; margin-bottom: 1rem; }
+  .ar-part { display: block; }
+</style>
+<div class="ar-wrap">
+  <table class="ar-summary">
+    <thead>
+      <tr><th>Currency</th><th class="num">Expected (tracked)</th><th class="num">Account balance</th><th class="num">Untracked (before cutoff or unlinked)</th></tr>
+    </thead>
+    <tbody>
+      {% for currency, balance in report.balance.items() %}
+      <tr>
+        <td>{{ currency }}</td>
+        <td class="num">{{ tracked.get(currency, 0)|format_currency(currency) }}</td>
+        <td class="num">{{ balance|format_currency(currency) }}</td>
+        <td class="num">{{ untracked.get(currency, 0)|format_currency(currency) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+
+  <h3>Open items as of {{ report.as_of }} ({{ report.open_items|length }})</h3>
+  {% if report.open_items %}
+  <table class="sortable">
+    <thead>
+      <tr>
+        <th>Opened</th><th>Expected by</th><th>From</th><th>Tags</th><th>Link</th>
+        <th class="num">Owed</th><th class="num">Received</th><th class="num">Outstanding</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in report.open_items %}
+      {% set overdue = item.is_overdue(report.as_of) %}
+      <tr{% if overdue %} class="ar-overdue"{% endif %}>
+        <td>{{ item.opened }}</td>
+        <td>{{ item.expected_by }}{% if overdue %} (overdue){% endif %}</td>
+        <td>
+          {%- for part in item.parts if part.outstanding > 0 -%}
+          <span class="ar-part">{{ part.payer }} {{ part.outstanding|format_currency(item.currency) }}</span>
+          {%- endfor -%}
+        </td>
+        <td>{{ item.tags|join(', ') }}</td>
+        <td><a href="{{ url_for('report', report_name='journal', filter='^' ~ item.link) }}">^{{ item.link }}</a></td>
+        <td class="num">{{ item.owed|format_currency(item.currency) }}</td>
+        <td class="num">{{ item.received|format_currency(item.currency) }}</td>
+        <td class="num">{{ item.outstanding|format_currency(item.currency) }} {{ item.currency }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>Nothing expected. Every tracked receivable is settled.</p>
+  {% endif %}
+
+  {% set problems = report.issues|rejectattr('kind.value', 'equalto', 'overdue')|list %}
+  <h3>Needs fixing ({{ problems|length }})</h3>
+  {% if problems %}
+  <table>
+    <thead><tr><th>Date</th><th>Payee</th><th>Problem</th></tr></thead>
+    <tbody>
+      {% for issue in problems %}
+      <tr>
+        <td><a href="#context-{{ issue.entry|hash_entry }}">{{ issue.entry.date }}</a></td>
+        <td>{{ issue.entry.payee or issue.entry.narration }}</td>
+        <td>[{{ issue.kind.value }}] {{ issue.message }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p>No linking problems.</p>
+  {% endif %}
+</div>

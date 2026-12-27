@@ -1,0 +1,495 @@
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+from beancount import loader
+from beancount.core.data import Transaction
+from beancount.parser import parser
+
+from beancount_receivables import (
+    Allocation,
+    NewReceivable,
+    Review,
+    Settlement,
+    Suggestion,
+    apply_suggestions,
+    suggest_links,
+)
+
+D = Decimal
+HEADER = """
+2020-01-01 open Assets:AccountsReceivable
+2020-01-01 open Liabilities:Card
+2020-01-01 open Assets:Bank
+2020-01-01 open Expenses:Health
+2020-01-01 open Expenses:Shopping
+"""
+
+PAID_VISIT = """
+2026-01-05 * "Clinic" "visit" ^old
+  Liabilities:Card          -175.00 CAD
+  Assets:AccountsReceivable  175.00 CAD
+
+2026-01-20 * "Insurer" "claim" ^old
+  Assets:Bank                140.00 CAD
+  Assets:AccountsReceivable -140.00 CAD
+
+2026-01-25 * "Employer plan" "claim" ^old
+  Assets:Bank                 35.00 CAD
+  Assets:AccountsReceivable  -35.00 CAD
+"""
+
+
+def _txs(body: str) -> list[Transaction]:
+    entries, errors, _ = loader.load_string(HEADER + body)
+    assert not errors, errors
+    return [e for e in entries if isinstance(e, Transaction)]
+
+
+class _Links:
+    def __init__(self) -> None:
+        self.count = 0
+
+    def __call__(self, tx: Transaction) -> str:
+        self.count += 1
+        return f"new{self.count}"
+
+
+def _suggest(existing: str, new: str) -> tuple[list[Transaction], list[Suggestion]]:
+    new_txs = _txs(new)
+    return new_txs, list(suggest_links(_txs(existing), new_txs, _Links()))
+
+
+def _ar_postings(tx: Transaction) -> list[tuple[Decimal, dict[str, object]]]:
+    return [
+        (
+            p.units.number,
+            {
+                k: v
+                for k, v in (p.meta or {}).items()
+                if k not in ("filename", "lineno")
+            },
+        )
+        for p in tx.postings
+        if p.account == "Assets:AccountsReceivable"
+        and p.units is not None
+        and p.units.number is not None
+    ]
+
+
+def test_new_debit_gets_a_link_and_the_learned_split() -> None:
+    new, suggestions = _suggest(
+        PAID_VISIT,
+        """
+2026-03-01 * "Clinic" "visit"
+  Liabilities:Card          -200.00 CAD
+  Assets:AccountsReceivable  200.00 CAD
+""",
+    )
+
+    assert suggestions == [
+        NewReceivable(
+            0, "new1", (("Insurer", D("160.00")), ("Employer plan", D("40.00")))
+        )
+    ]
+    (tx,) = apply_suggestions(new, suggestions)
+    assert tx.links == frozenset({"new1"})
+    assert _ar_postings(tx) == [
+        (D("160.00"), {"expect-from": "Insurer"}),
+        (D("40.00"), {"expect-from": "Employer plan"}),
+    ]
+
+
+def test_new_debit_without_history_only_gets_a_link() -> None:
+    new, suggestions = _suggest(
+        "",
+        """
+2026-03-01 * "Store" "return pending"
+  Liabilities:Card          -50.00 CAD
+  Assets:AccountsReceivable  50.00 CAD
+""",
+    )
+
+    assert suggestions == [NewReceivable(0, "new1", ())]
+    (tx,) = apply_suggestions(new, suggestions)
+    assert tx.links == frozenset({"new1"})
+    assert _ar_postings(tx) == [(D("50.00"), {})]
+
+
+def test_payee_that_refunds_itself_needs_no_expect_from() -> None:
+    history = """
+2026-01-05 * "Store" "purchase" ^s1
+  Liabilities:Card          -30.00 CAD
+  Assets:AccountsReceivable  30.00 CAD
+
+2026-01-09 * "Store" "refund" ^s1
+  Liabilities:Card           30.00 CAD
+  Assets:AccountsReceivable -30.00 CAD
+"""
+    _, suggestions = _suggest(
+        history,
+        """
+2026-03-01 * "Store" "purchase"
+  Liabilities:Card          -20.00 CAD
+  Assets:AccountsReceivable  20.00 CAD
+""",
+    )
+
+    assert suggestions == [NewReceivable(0, "new1", ())]
+
+
+def test_payee_paid_back_by_one_other_payer_gets_expect_from() -> None:
+    history = """
+2026-01-05 * "Therapist" "visit" ^t1
+  Liabilities:Card          -152.00 CAD
+  Assets:AccountsReceivable  152.00 CAD
+
+2026-01-20 * "Insurer" "claim" ^t1
+  Assets:Bank                152.00 CAD
+  Assets:AccountsReceivable -152.00 CAD
+"""
+    new, suggestions = _suggest(
+        history,
+        """
+2026-03-01 * "Therapist" "visit"
+  Liabilities:Card          -198.00 CAD
+  Assets:AccountsReceivable  152.00 CAD
+  Expenses:Health             46.00 CAD
+""",
+    )
+
+    (tx,) = apply_suggestions(new, suggestions)
+    assert _ar_postings(tx) == [(D("152.00"), {"expect-from": "Insurer"})]
+    assert tx.postings[-1].account == "Expenses:Health"
+
+
+def test_debit_that_already_names_its_payer_is_not_split() -> None:
+    _, suggestions = _suggest(
+        PAID_VISIT,
+        """
+2026-03-01 * "Clinic" "visit"
+  expect-from: "Insurer"
+  Liabilities:Card          -200.00 CAD
+  Assets:AccountsReceivable  200.00 CAD
+""",
+    )
+
+    assert suggestions == [NewReceivable(0, "new1", ())]
+
+
+def test_credit_matching_one_open_part_gets_its_link() -> None:
+    existing = """
+2026-02-01 * "Clinic" "visit" ^v1
+  Liabilities:Card          -175.00 CAD
+  Assets:AccountsReceivable  140.00 CAD
+    expect-from: "Insurer"
+  Assets:AccountsReceivable   35.00 CAD
+    expect-from: "Employer plan"
+"""
+    new, suggestions = _suggest(
+        existing,
+        """
+2026-02-20 * "Employer plan" "claim"
+  Assets:Bank                35.00 CAD
+  Assets:AccountsReceivable -35.00 CAD
+""",
+    )
+
+    assert suggestions == [Settlement(0, (Allocation("v1", D("35.00")),))]
+    (tx,) = apply_suggestions(new, suggestions)
+    assert tx.links == frozenset({"v1"})
+    assert _ar_postings(tx) == [(D("-35.00"), {})]
+
+
+def test_credit_paying_several_items_is_split_per_link() -> None:
+    existing = """
+2026-02-01 * "Therapist" "visit" ^t1
+  Liabilities:Card          -152.00 CAD
+  Assets:AccountsReceivable  152.00 CAD
+    expect-from: "Insurer"
+
+2026-02-03 * "Clinic" "visit" ^v1
+  Liabilities:Card          -175.00 CAD
+  Assets:AccountsReceivable  140.00 CAD
+    expect-from: "Insurer"
+  Assets:AccountsReceivable   35.00 CAD
+    expect-from: "Employer plan"
+"""
+    new, suggestions = _suggest(
+        existing,
+        """
+2026-02-20 * "Insurer" "claims"
+  Assets:Bank                292.00 CAD
+  Assets:AccountsReceivable -292.00 CAD
+""",
+    )
+
+    (tx,) = apply_suggestions(new, suggestions)
+    assert tx.links == frozenset({"t1", "v1"})
+    assert _ar_postings(tx) == [
+        (D("-152.00"), {"receivable": "t1"}),
+        (D("-140.00"), {"receivable": "v1"}),
+    ]
+    assert tx.postings[0].account == "Assets:Bank"
+
+
+def test_purchase_and_refund_in_the_same_batch_find_each_other() -> None:
+    # Importers may hand entries over in any order: refund first here.
+    refund, purchase = reversed(
+        _txs("""
+2026-03-01 * "Store" "purchase"
+  Liabilities:Card         -230.00 CAD
+  Assets:AccountsReceivable  80.00 CAD
+  Expenses:Shopping         150.00 CAD
+
+2026-03-09 * "Store" "refund"
+  Liabilities:Card           80.00 CAD
+  Assets:AccountsReceivable -80.00 CAD
+""")
+    )
+
+    suggestions = list(suggest_links([], [refund, purchase], _Links()))
+
+    assert suggestions == [
+        NewReceivable(1, "new1", ()),
+        Settlement(0, (Allocation("new1", D("80.00")),)),
+    ]
+
+
+def test_two_deposits_never_settle_the_same_part() -> None:
+    existing = """
+2026-02-01 * "Therapist" "visit" ^t1
+  Liabilities:Card          -152.00 CAD
+  Assets:AccountsReceivable  152.00 CAD
+    expect-from: "Insurer"
+
+2026-02-02 * "Therapist" "visit" ^t2
+  Liabilities:Card          -152.00 CAD
+  Assets:AccountsReceivable  152.00 CAD
+    expect-from: "Insurer"
+"""
+    deposit = """
+2026-02-{day} * "Insurer" "claim"
+  Assets:Bank                152.00 CAD
+  Assets:AccountsReceivable -152.00 CAD
+"""
+    _, suggestions = _suggest(
+        existing,
+        deposit.format(day="20") + deposit.format(day="21") + deposit.format(day="22"),
+    )
+
+    assert suggestions == [
+        Settlement(0, (Allocation("t1", D("152.00")),)),
+        Settlement(1, (Allocation("t2", D("152.00")),)),
+    ]
+
+
+def test_ambiguous_credit_is_flagged_with_its_candidates() -> None:
+    existing = """
+2026-02-01 * "Clinic" "a" ^a
+  Liabilities:Card          -10.00 CAD
+  Assets:AccountsReceivable  10.00 CAD
+    expect-from: "Insurer"
+
+2026-02-02 * "Clinic" "b" ^b
+  Liabilities:Card           -4.00 CAD
+  Assets:AccountsReceivable   4.00 CAD
+    expect-from: "Insurer"
+
+2026-02-03 * "Clinic" "c" ^c
+  Liabilities:Card           -6.00 CAD
+  Assets:AccountsReceivable   6.00 CAD
+    expect-from: "Insurer"
+"""
+    new, suggestions = _suggest(
+        existing,
+        """
+2026-02-20 * "Insurer" "claim"
+  Assets:Bank                10.00 CAD
+  Assets:AccountsReceivable -10.00 CAD
+""",
+    )
+
+    assert suggestions == [
+        Review(
+            0,
+            (
+                (Allocation("a", D("10.00")),),
+                (Allocation("b", D("4.00")), Allocation("c", D("6.00"))),
+            ),
+        )
+    ]
+    (tx,) = apply_suggestions(new, suggestions)
+    assert tx.flag == "!"
+    assert tx.links == frozenset()
+    assert tx.meta["receivable-candidates"] == "a | b+c"
+
+
+def test_linked_entries_in_the_batch_update_what_is_open() -> None:
+    existing = """
+2026-02-01 * "Therapist" "visit" ^t1
+  Liabilities:Card          -152.00 CAD
+  Assets:AccountsReceivable  152.00 CAD
+    expect-from: "Insurer"
+"""
+    _, suggestions = _suggest(
+        existing,
+        """
+2026-02-20 * "Insurer" "claim, already linked" ^t1
+  Assets:Bank                152.00 CAD
+  Assets:AccountsReceivable -152.00 CAD
+
+2026-02-21 * "Insurer" "claim"
+  Assets:Bank                152.00 CAD
+  Assets:AccountsReceivable -152.00 CAD
+
+2026-02-22 * "Therapist" "visit, already linked" ^t9
+  Liabilities:Card          -152.00 CAD
+  Assets:AccountsReceivable  152.00 CAD
+    expect-from: "Insurer"
+
+2026-02-23 * "Insurer" "claim"
+  Assets:Bank                152.00 CAD
+  Assets:AccountsReceivable -152.00 CAD
+""",
+    )
+
+    assert suggestions == [Settlement(3, (Allocation("t9", D("152.00")),))]
+
+
+def test_entries_without_a_clear_role_are_left_alone() -> None:
+    _, suggestions = _suggest(
+        "",
+        """
+2026-03-01 * "Store" "exchange: refund and new purchase in one"
+  Assets:AccountsReceivable  30.00 CAD
+  Assets:AccountsReceivable -30.00 CAD
+
+2026-03-02 * "Store" "not a receivable"
+  Liabilities:Card          -20.00 CAD
+  Expenses:Shopping          20.00 CAD
+
+2026-03-03 * "Hotel" "deposit on a trip" ^trip
+  Liabilities:Card          -70.00 CAD
+  Assets:AccountsReceivable  70.00 CAD
+""",
+    )
+
+    assert suggestions == []
+
+
+def test_apply_without_suggestions_returns_the_entries_unchanged() -> None:
+    new = _txs("""
+2026-03-02 * "Store" "not a receivable"
+  Liabilities:Card          -20.00 CAD
+  Expenses:Shopping          20.00 CAD
+""")
+
+    assert apply_suggestions(new, []) == new
+
+
+def test_existing_ledger_may_contain_any_directive() -> None:
+    entries, errors, _ = loader.load_string(HEADER + PAID_VISIT)
+    assert not errors
+    new = _txs("""
+2026-03-01 * "Clinic" "visit"
+  Liabilities:Card          -200.00 CAD
+  Assets:AccountsReceivable  200.00 CAD
+""")
+
+    (suggestion,) = suggest_links(entries, new, _Links())
+
+    assert isinstance(suggestion, NewReceivable)
+    assert len(suggestion.parts) == 2
+
+
+def test_linked_entry_whose_posting_has_no_single_link_changes_nothing() -> None:
+    existing = """
+2026-02-01 * "Therapist" "visit" ^t1
+  Liabilities:Card          -152.00 CAD
+  Assets:AccountsReceivable  152.00 CAD
+    expect-from: "Insurer"
+"""
+    _, suggestions = _suggest(
+        existing,
+        """
+2026-02-20 * "Insurer" "claim with two links, no receivable metadata" ^t1 ^other
+  Assets:Bank                152.00 CAD
+  Assets:AccountsReceivable -152.00 CAD
+
+2026-02-21 * "Insurer" "claim"
+  Assets:Bank                152.00 CAD
+  Assets:AccountsReceivable -152.00 CAD
+""",
+    )
+
+    assert suggestions == [Settlement(1, (Allocation("t1", D("152.00")),))]
+
+
+def test_credit_in_two_currencies_is_left_alone() -> None:
+    _, suggestions = _suggest(
+        "",
+        """
+2026-02-20 * "Insurer" "mixed"
+  Assets:Bank                 20.00 CAD
+  Assets:Bank                 10.00 USD
+  Assets:AccountsReceivable  -20.00 CAD
+  Assets:AccountsReceivable  -10.00 USD
+""",
+    )
+
+    assert suggestions == []
+
+
+def test_apply_rejects_a_suggestion_for_another_entry_list() -> None:
+    entries, _, _ = loader.load_string(HEADER)
+
+    with pytest.raises(ValueError, match="does not point at a transaction"):
+        apply_suggestions(entries, [NewReceivable(0, "x", ())])
+
+
+def _unbooked(body: str) -> Transaction:
+    entries, errors, _ = parser.parse_string(body)
+    assert not errors, errors
+    (tx,) = entries
+    assert isinstance(tx, Transaction)
+    return tx
+
+
+ELIDED_CREDIT = """
+2026-02-20 * "Insurer" "claim"
+  Assets:Bank                10.00 CAD
+  Assets:AccountsReceivable
+"""
+
+
+def _units_none(tx: Transaction) -> Transaction:
+    return tx._replace(
+        postings=[
+            p._replace(units=None) if p.account == "Assets:AccountsReceivable" else p
+            for p in tx.postings
+        ]
+    )
+
+
+@pytest.mark.parametrize(
+    "unbooked",
+    [
+        pytest.param(_unbooked(ELIDED_CREDIT), id="parsed-missing-amount"),
+        pytest.param(
+            _unbooked(ELIDED_CREDIT.replace("Receivable\n", "Receivable CAD\n")),
+            id="parsed-missing-number",
+        ),
+        pytest.param(_units_none(_unbooked(ELIDED_CREDIT)), id="units-none"),
+    ],
+)
+def test_entry_with_an_unbooked_receivable_amount_is_flagged(
+    unbooked: Transaction,
+) -> None:
+    suggestions = suggest_links([], [unbooked], _Links())
+
+    assert suggestions == [Review(0, ())]
+    (tx,) = apply_suggestions([unbooked], suggestions)
+    assert tx.flag == "!"
+    assert "receivable-candidates" not in tx.meta

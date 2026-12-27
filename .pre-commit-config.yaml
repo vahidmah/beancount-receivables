@@ -1,0 +1,54 @@
+# Local hooks run the tool versions pinned in pyproject.toml / uv.lock,
+# so pre-commit and `uv run` never disagree.
+default_install_hook_types: [pre-commit, pre-push]
+default_stages: [pre-commit]
+repos:
+  - repo: local
+    hooks:
+      # scripts/betterleaks adds personal rules when present (see AGENTS.md).
+      # The staged command matches the upstream hook in betterleaks'
+      # .pre-commit-hooks.yaml.
+      - id: betterleaks
+        name: betterleaks (staged changes)
+        entry: bash -o pipefail -c 'git diff --cached --no-ext-diff --no-textconv --no-color --src-prefix=a/ --dst-prefix=b/ | scripts/betterleaks stdin --git-diff --redact --no-banner'
+        language: system
+        pass_filenames: false
+        always_run: true
+        verbose: true  # shows which rules ran, even when the scan passes
+      - id: betterleaks-history
+        name: betterleaks (history and commit messages)
+        entry: scripts/betterleaks git . --include=history,commit-messages --redact --no-banner
+        language: system
+        pass_filenames: false
+        always_run: true
+        verbose: true  # shows which rules ran, even when the scan passes
+        stages: [pre-push]
+      - id: shellcheck
+        name: shellcheck
+        entry: uv run shellcheck
+        language: system
+        types: [shell]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: ruff-check
+        name: ruff check
+        entry: uv run ruff check
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: mypy
+        name: mypy
+        entry: uv run mypy src tests
+        language: system
+        types: [python]
+        pass_filenames: false
+      - id: pytest
+        name: pytest + coverage
+        entry: uv run pytest -q
+        language: system
+        types: [python]
+        pass_filenames: false

@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# Runs the Betterleaks pinned in uv.lock, adding your personal rules (private
+# names and terms that must never be published) when you have them. Those
+# rules live outside the repository because their contents are private; see
+# AGENTS.md. Betterleaks reads a config only when BETTERLEAKS_CONFIG names it,
+# so this sets it from the default location. An explicit BETTERLEAKS_CONFIG wins.
+set -uo pipefail
+
+# The notice goes to stderr so it never mixes with Betterleaks' report. It
+# exists because a missing personal config otherwise passes silently.
+personal_config="${XDG_CONFIG_HOME:-$HOME/.config}/betterleaks/personal.toml"
+if [ -n "${BETTERLEAKS_CONFIG:-}" ]; then
+  echo "betterleaks: rules from BETTERLEAKS_CONFIG=$BETTERLEAKS_CONFIG" >&2
+elif [ -f "$personal_config" ]; then
+  export BETTERLEAKS_CONFIG="$personal_config"
+  echo "betterleaks: personal rules from $personal_config" >&2
+else
+  echo "betterleaks: built-in rules only (no $personal_config)" >&2
+fi
+
+exec uv run --project "$(dirname "$0")/.." betterleaks "$@"

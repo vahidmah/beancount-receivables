@@ -1,0 +1,65 @@
+[project]
+name = "beancount-receivables"
+version = "0.1.0"
+description = "Beancount plugin and Fava extension that tracks money you expect back: refunds, reimbursements, insurance claims, deposits and loans"
+readme = "README.md"
+requires-python = ">=3.13"
+license = "MIT"
+license-files = ["LICENSE"]
+keywords = ["beancount", "fava", "refunds", "reimbursements", "receivables", "plaintext-accounting"]
+dependencies = [
+    "beancount>=3.0,<4",
+]
+
+[project.urls]
+Source = "https://github.com/vahidmah/beancount-receivables"
+Issues = "https://github.com/vahidmah/beancount-receivables/issues"
+
+[project.optional-dependencies]
+fava = ["fava>=1.31,<2"]
+
+[build-system]
+requires = ["uv_build>=0.13.7,<0.15.0"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib --cov --cov-report=term-missing"
+
+[tool.coverage.run]
+source = ["beancount_receivables"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 100
+
+[tool.ruff]
+target-version = "py313"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = [
+    "E", "W",  # pycodestyle
+    "F",       # pyflakes
+    "I",       # isort
+    "B",       # bugbear
+    "UP",      # pyupgrade
+    "SIM",     # simplify
+    "C4",      # comprehensions
+    "PT",      # pytest style
+    "N",       # naming
+    "RUF",     # ruff-specific
+]
+
+[tool.mypy]
+strict = true
+
+[dependency-groups]
+dev = [
+    "betterleaks-cli>=2.0.3",
+    "mypy>=2.5.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.8,<0.18.0",
+    "shellcheck-py>=0.12.0.1",
+]

@@ -1,0 +1,105 @@
+; Synthetic demo ledger for the README's examples and Fava screenshot.
+; Dates are chosen for a screenshot taken on 2026-12-26.
+; View it with: uv run fava docs/demo.beancount
+
+option "title" "Receivables demo"
+option "operating_currency" "USD"
+
+plugin "beancount_receivables.plugin" "{'cutoff': '2026-10-01', 'days': 30}"
+2026-01-01 custom "fava-extension" "beancount_receivables.fava_extension"
+
+2026-01-01 open Assets:Bank
+2026-01-01 open Assets:AccountsReceivable
+2026-01-01 open Liabilities:Card
+2026-01-01 open Expenses:Health
+2026-01-01 open Equity:Opening-Balances
+
+2026-01-01 * "Opening balance"
+  Assets:Bank                 5000.00 USD
+  Equity:Opening-Balances
+
+; Before the cutoff: counts towards the balance, never flagged.
+2026-09-10 * "Shop" "old return"
+  Liabilities:Card             -50.00 USD
+  Assets:AccountsReceivable     50.00 USD
+
+; Overdue: due 30 days after purchase, on 2026-12-02.
+2026-11-02 * "Shop" "laptop, employer reimburses" ^laptop #work
+  expect-from: "Employer"
+  Liabilities:Card           -1400.00 USD
+  Assets:AccountsReceivable   1400.00 USD
+
+; Closed: partly paid, the rest written off.
+2026-11-05 * "Clinic" "visit" ^visit-4
+  expect-from: "Insurer"
+  Liabilities:Card            -175.00 USD
+  Assets:AccountsReceivable    175.00 USD
+
+2026-11-10 * "Clinic" "visit" ^visit-2
+  expect-from: "Insurer"
+  Liabilities:Card            -152.00 USD
+  Assets:AccountsReceivable    152.00 USD
+
+; Closed: split between two payers, both paid.
+2026-11-12 * "Clinic" "visit" ^visit-3
+  Liabilities:Card            -175.00 USD
+  Assets:AccountsReceivable     35.00 USD
+    expect-from: "Employer plan"
+  Assets:AccountsReceivable    140.00 USD
+    expect-from: "Insurer"
+
+; Closed: a deposit in a trip that has its own link.
+2026-11-20 * "Hotel" "deposit" ^trip-2026 ^hotel-deposit
+  Liabilities:Card            -300.00 USD
+  Assets:AccountsReceivable    300.00 USD
+    receivable: "hotel-deposit"
+
+2026-11-25 * "Insurer" "claim" ^visit-4
+  Assets:Bank                  140.00 USD
+  Assets:AccountsReceivable   -140.00 USD
+
+2026-11-25 * "Insurer" "not covered" ^visit-4
+  Expenses:Health               35.00 USD
+  Assets:AccountsReceivable    -35.00 USD
+
+2026-11-28 * "Employer plan" "claim" ^visit-3
+  Assets:Bank                   35.00 USD
+  Assets:AccountsReceivable    -35.00 USD
+
+; One payout for visit-2 in full and Insurer's part of visit-3.
+2026-11-30 * "Insurer" "claims" ^visit-2 ^visit-3
+  Assets:Bank                  292.00 USD
+  Assets:AccountsReceivable   -152.00 USD
+    receivable: "visit-2"
+  Assets:AccountsReceivable   -140.00 USD
+    receivable: "visit-3"
+
+; Split between two payers; one has paid.
+2026-12-01 * "Clinic" "visit" ^visit-1
+  Liabilities:Card            -175.00 USD
+  Assets:AccountsReceivable     35.00 USD
+    expect-from: "Employer plan"
+  Assets:AccountsReceivable    140.00 USD
+    expect-from: "Insurer"
+
+2026-12-05 * "Hotel" "deposit returned" ^hotel-deposit
+  Liabilities:Card             300.00 USD
+  Assets:AccountsReceivable   -300.00 USD
+
+2026-12-10 * "Employer plan" "claim" ^visit-1
+  Assets:Bank                   35.00 USD
+  Assets:AccountsReceivable    -35.00 USD
+
+2026-12-15 * "Shop" "returned shoes" ^return-1
+  Liabilities:Card             -60.00 USD
+  Assets:AccountsReceivable     60.00 USD
+
+; Needs fixing: no link to match a refund against.
+2026-12-18 * "Shop" "return"
+  Liabilities:Card             -25.00 USD
+  Assets:AccountsReceivable     25.00 USD
+
+2026-12-20 * "Friend" "money lent" ^loan-1
+  expect-by: 2027-03-31
+  Assets:Bank                 -200.00 USD
+  Assets:AccountsReceivable    200.00 USD
