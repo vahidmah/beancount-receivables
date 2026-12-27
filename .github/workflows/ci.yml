@@ -1,0 +1,43 @@
+# Runs the same checks as the pre-commit and pre-push hooks, so a change is
+# checked even where the hooks aren't installed.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # the secrets scan reads the whole history
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
+        with:
+          python-version: "3.13"
+      - name: Install (fails if uv.lock is out of date)
+        run: uv sync --all-extras --locked
+      - name: ruff format
+        run: uv run ruff format --check .
+      - name: ruff check
+        run: uv run ruff check .
+      - name: mypy
+        run: uv run mypy src tests
+      - name: shellcheck
+        run: uv run shellcheck scripts/*
+      - name: pytest + coverage
+        run: uv run pytest -q
+      - name: betterleaks (history and commit messages)
+        run: scripts/betterleaks git . --include=history,commit-messages --redact --no-banner
