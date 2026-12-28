@@ -244,7 +244,7 @@ uv run shellcheck scripts/*
 uv run pytest        # fails below 100% branch coverage
 ```
 
-The same checks run as pre-commit hooks on every commit, along with a secrets scan that can include your own private terms. Contributor and agent rules are in [AGENTS.md](https://github.com/vahidmah/beancount-receivables/blob/main/AGENTS.md).
+The same checks run as pre-commit hooks on every commit, along with a secrets scan that can include your own private terms. CI runs them again, with the secrets scan over the whole history, on every push to `main` and every pull request. Contributor and agent rules are in [AGENTS.md](https://github.com/vahidmah/beancount-receivables/blob/main/AGENTS.md).
 
 Design and decisions: [docs/architecture.md](https://github.com/vahidmah/beancount-receivables/blob/main/docs/architecture.md) and [docs/adr/](https://github.com/vahidmah/beancount-receivables/tree/main/docs/adr/).
 
