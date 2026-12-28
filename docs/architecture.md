@@ -7,7 +7,7 @@ For contributors and importer authors. It explains how the package is put togeth
 - **Make it impossible to forget a refund.** Problems surface as Beancount errors, which `bean-check` and Fava both show without the user going to look.
 - **Read-only.** The plugin and the Fava page never change or add entries. Only an importer, under the user's control, writes links.
 - **Usable without Fava.** The core and the plugin depend only on `beancount`. Fava is an optional extra (`[fava]`), and a test checks that importing the plugin never imports Fava.
-- **Strict checks.** ruff formats and lints, mypy runs in strict mode, and tests must reach 100% branch coverage. All are configured in `pyproject.toml` and run by pre-commit.
+- **Strict checks.** ruff formats and lints, mypy runs in strict mode, and tests must reach 100% branch coverage. All are configured in `pyproject.toml`. pre-commit runs them on every commit, with a secrets scan of the staged changes, and scans the whole history and all commit messages before each push. [CI](../.github/workflows/ci.yml) runs the same checks, history scan included, on every push to `main` and every pull request, so they also cover commits made without the hooks.
 - **Exact money.** Amounts are `Decimal`, and totals are kept per currency, never added across currencies.
 
 ## Components

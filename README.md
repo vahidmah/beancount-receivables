@@ -225,28 +225,9 @@ Insurer's payment matches the 140.00 it still owes on `^visit-1`, the open item 
 
 Only names exported from `beancount_receivables` are public.
 
-## Development
+## Contributing
 
-Requires [uv](https://docs.astral.sh/uv/) and [pre-commit](https://pre-commit.com/). Tool settings are in [`pyproject.toml`](https://github.com/vahidmah/beancount-receivables/blob/main/pyproject.toml).
-
-```shell
-uv sync --all-extras   # a plain `uv sync` removes Fava
-pre-commit install     # commit and pre-push hooks
-```
-
-Checks:
-
-```shell
-uv run ruff format .
-uv run ruff check .
-uv run mypy src tests
-uv run shellcheck scripts/*
-uv run pytest        # fails below 100% branch coverage
-```
-
-The same checks run as pre-commit hooks on every commit, along with a secrets scan that can include your own private terms. CI runs them again, with the secrets scan over the whole history, on every push to `main` and every pull request. Contributor and agent rules are in [AGENTS.md](https://github.com/vahidmah/beancount-receivables/blob/main/AGENTS.md).
-
-Design and decisions: [docs/architecture.md](https://github.com/vahidmah/beancount-receivables/blob/main/docs/architecture.md) and [docs/adr/](https://github.com/vahidmah/beancount-receivables/tree/main/docs/adr/).
+Setup, the checks and the rules for changes are in [CONTRIBUTING.md](https://github.com/vahidmah/beancount-receivables/blob/main/CONTRIBUTING.md). Design and decisions: [docs/architecture.md](https://github.com/vahidmah/beancount-receivables/blob/main/docs/architecture.md) and [docs/adr/](https://github.com/vahidmah/beancount-receivables/tree/main/docs/adr/).
 
 ## License
 

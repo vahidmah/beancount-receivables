@@ -4,7 +4,7 @@ Rules for AI coding agents working on this repository, and a summary of them for
 
 ## Setup and checks
 
-Setup and the check commands are in the README's [Development](README.md#development) section. Use them as written, and keep these points in mind:
+Setup and the check commands are in [CONTRIBUTING.md](CONTRIBUTING.md). Use them as written, and keep these points in mind:
 
 - Sync with `uv sync --all-extras`. A plain `uv sync` removes Fava, and the Fava tests then fail.
 - Every check must pass before a change is finished: ruff format, ruff check, mypy, ShellCheck, and pytest with 100% branch coverage. Report a failure as it is; don't work around it.
