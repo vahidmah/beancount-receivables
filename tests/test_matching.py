@@ -45,11 +45,19 @@ def test_parts_of_other_payers_currencies_or_later_dates_are_ignored() -> None:
     assert _match(parts, "Insurer", "35.00", day=28) == []
 
 
+def test_part_opened_on_the_credits_date_matches() -> None:
+    parts = [_part("same-day", "Insurer", "35.00", day=28)]
+
+    assert _match(parts, "Insurer", "35.00", day=28) == [
+        (Allocation("same-day", D("35.00")),)
+    ]
+
+
 def test_payer_name_ignores_case() -> None:
     assert _match([_part("v1", "Insurer", "35.00")], " INSURER ", "35.00") != []
 
 
-def test_one_deposit_pays_several_items_in_part() -> None:
+def test_one_credit_can_pay_several_items() -> None:
     parts = [
         _part("claim-a", "Insurer", "152.00", day=2),
         _part("claim-b", "Insurer", "140.00", day=3),
