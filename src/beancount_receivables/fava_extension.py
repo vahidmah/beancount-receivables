@@ -20,7 +20,7 @@ from beancount_receivables.core import (
 
 
 class OpenReceivablesReport(FavaExtensionBase):
-    """Reads its settings from the plugin directive.
+    """Reads its settings from the ledger's plugin line.
 
     Sharing one config keeps this page and the Errors page in agreement.
     Uses all entries, ignoring Fava's filters: a receivable is open or not
@@ -30,6 +30,10 @@ class OpenReceivablesReport(FavaExtensionBase):
     report_title = "Expected Refunds"
 
     def receivables_config(self) -> ReceivablesConfig:
+        """The config of the ledger's plugin line.
+
+        Raises ValueError if the ledger has no such line, or its config is invalid.
+        """
         config = plugin.config_from_options(self.ledger.options)
         if config is None:
             raise ValueError(
@@ -39,6 +43,10 @@ class OpenReceivablesReport(FavaExtensionBase):
         return config
 
     def receivables(self, today: date | None = None) -> ReceivablesReport:
+        """The report as of `today`, else the real date.
+
+        Raises ValueError as `receivables_config` does.
+        """
         return analyze_receivables(
             self.ledger.all_entries, self.receivables_config(), today or date.today()
         )

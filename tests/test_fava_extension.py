@@ -70,6 +70,15 @@ def test_report_without_plugin_explains_how_to_enable(tmp_path: Path) -> None:
         OpenReceivablesReport(ledger).receivables()
 
 
+def test_report_with_invalid_plugin_config_names_the_bad_value(tmp_path: Path) -> None:
+    bad = PLUGIN.replace("'days': 30", "'days': -1")
+    assert bad != PLUGIN
+    ledger = FavaLedger(str(_ledger(tmp_path, bad)))
+
+    with pytest.raises(ValueError, match=r"'days'.*-1"):
+        OpenReceivablesReport(ledger).receivables(date(2026, 1, 20))
+
+
 def test_report_page_renders(tmp_path: Path) -> None:
     app = create_app([_ledger(tmp_path, PLUGIN + EXTENSION)])
     app.testing = True
