@@ -449,6 +449,18 @@ def test_apply_rejects_a_suggestion_for_another_entry_list() -> None:
         apply_suggestions(entries, [NewReceivable(0, "x", ())])
 
 
+@pytest.mark.parametrize("index", [1, -1], ids=["past-the-end", "negative"])
+def test_apply_rejects_a_suggestion_outside_the_entry_list(index: int) -> None:
+    new = _txs("""
+2026-02-20 * "Shop" "purchase"
+  Liabilities:Card          -20.00 CAD
+  Assets:AccountsReceivable  20.00 CAD
+""")
+
+    with pytest.raises(ValueError, match="does not point at a transaction"):
+        apply_suggestions(new, [NewReceivable(index, "x", ())])
+
+
 def _unbooked(body: str) -> Transaction:
     entries, errors, _ = parser.parse_string(body)
     assert not errors, errors

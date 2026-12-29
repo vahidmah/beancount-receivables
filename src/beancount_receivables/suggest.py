@@ -282,12 +282,13 @@ def apply_suggestions[EntryT](
 ) -> list[EntryT]:
     """Return `new` with each suggestion applied; other entries are unchanged.
 
-    Raises ValueError if a suggestion points at an entry that isn't a
-    transaction, which means it was made for a different list of entries.
+    Raises ValueError if a suggestion doesn't point at a transaction in `new`,
+    which means it was made for a different list of entries.
     """
     result = list(new)
     for suggestion in suggestions:
-        tx = result[suggestion.index]
+        in_range = 0 <= suggestion.index < len(result)
+        tx = result[suggestion.index] if in_range else None
         if not isinstance(tx, Transaction):
             raise ValueError(f"suggestion {suggestion} does not point at a transaction")
         # The entry at this index is a Transaction, so the element type admits one.
