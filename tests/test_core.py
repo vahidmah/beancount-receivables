@@ -7,6 +7,7 @@ from decimal import Decimal
 import pytest
 from beancount import loader
 from beancount.core.data import Directive
+from beancount.parser import parser
 
 from beancount_receivables import (
     IssueKind,
@@ -156,6 +157,30 @@ def test_expect_by_metadata_overrides_grace_days() -> None:
     assert report.open_items[0].expected_by == date(2026, 6, 30)
 
 
+def test_first_expect_by_among_the_debits_sets_the_due_date() -> None:
+    report = analyze_receivables(
+        _load("""
+2026-01-10 * "Shop" "purchase" ^r1
+  Liabilities:Card          -20.00 CAD
+  Assets:AccountsReceivable  20.00 CAD
+
+2026-01-20 * "Shop" "purchase" ^r1
+  expect-by: 2026-06-30
+  Liabilities:Card          -10.00 CAD
+  Assets:AccountsReceivable  10.00 CAD
+
+2026-01-30 * "Shop" "purchase" ^r1
+  expect-by: 2026-07-31
+  Liabilities:Card          -10.00 CAD
+  Assets:AccountsReceivable  10.00 CAD
+"""),
+        CONFIG,
+        TODAY,
+    )
+
+    assert report.open_items[0].expected_by == date(2026, 6, 30)
+
+
 def test_invalid_expect_by_is_an_issue_and_falls_back_to_grace_days() -> None:
     report = analyze_receivables(
         _load("""
@@ -201,7 +226,7 @@ def test_payer_falls_back_to_narration_without_payee() -> None:
     assert report.open_items[0].payer == "lent to friend"
 
 
-@pytest.mark.parametrize("sign", ["", "-"])
+@pytest.mark.parametrize("sign", ["", "-"], ids=["debit", "credit"])
 def test_unlinked_posting_after_cutoff_is_an_issue(sign: str) -> None:
     flip = "-" if sign == "" else ""
     assert _kinds(f"""
@@ -209,6 +234,21 @@ def test_unlinked_posting_after_cutoff_is_an_issue(sign: str) -> None:
   Liabilities:Card          {flip}20.00 CAD
   Assets:AccountsReceivable {sign}20.00 CAD
 """) == [IssueKind.UNLINKED]
+
+
+def test_unbooked_postings_are_ignored() -> None:
+    # Straight from the parser, as an importer's entries can be: not booked.
+    entries, errors, _ = parser.parse_string("""
+2026-02-20 * "Insurer" "claim"
+  Assets:Bank                10.00 CAD
+  Assets:AccountsReceivable
+""")
+    assert not errors, errors
+
+    report = analyze_receivables(entries, CONFIG, TODAY)
+
+    assert report.issues == ()
+    assert report.balance == {}
 
 
 def test_entries_before_cutoff_are_ignored() -> None:
@@ -233,7 +273,7 @@ def test_entries_before_cutoff_are_ignored() -> None:
     assert report.untracked_balance() == {"CAD": Decimal("50.00")}
 
 
-def test_settlement_after_cutoff_of_pre_cutoff_item_is_ignored() -> None:
+def test_credit_on_a_legacy_link_is_ignored() -> None:
     assert (
         _kinds("""
 2025-12-01 * "Shop" "purchase" ^old
@@ -248,12 +288,33 @@ def test_settlement_after_cutoff_of_pre_cutoff_item_is_ignored() -> None:
     )
 
 
-def test_settlement_without_matching_debit_is_overpaid() -> None:
+def test_credit_without_a_debit_is_overpaid() -> None:
     assert _kinds("""
 2026-02-15 * "Insurer" "claim" ^r1
   Assets:Bank                70.00 CAD
   Assets:AccountsReceivable -70.00 CAD
 """) == [IssueKind.OVERPAID]
+
+
+def test_credits_above_the_debits_are_overpaid() -> None:
+    report = analyze_receivables(
+        _load("""
+2026-02-10 * "Shop" "return" ^r1
+  Liabilities:Card          -100.00 CAD
+  Assets:AccountsReceivable  100.00 CAD
+
+2026-02-20 * "Shop" "refund" ^r1
+  Assets:Bank                120.00 CAD
+  Assets:AccountsReceivable -120.00 CAD
+"""),
+        CONFIG,
+        TODAY,
+    )
+
+    (issue,) = report.issues
+    assert issue.kind == IssueKind.OVERPAID
+    assert "20.00 CAD more" in issue.message
+    assert report.open_items == ()
 
 
 def test_extra_links_without_posting_link_are_ambiguous() -> None:
@@ -486,7 +547,7 @@ def _parts(item: OpenItem) -> list[tuple[str, Decimal, Decimal]]:
     return [(p.payer, p.expected, p.outstanding) for p in item.parts]
 
 
-def test_posting_expect_from_makes_one_part_per_payer() -> None:
+def test_posting_expect_from_gives_each_part_its_payer() -> None:
     report = analyze_receivables(_load(SPLIT_VISIT), CONFIG, TODAY)
 
     (item,) = report.open_items
@@ -495,6 +556,30 @@ def test_posting_expect_from_makes_one_part_per_payer() -> None:
         ("Employer plan", Decimal("35.00"), Decimal("35.00")),
     ]
     assert item.payer == "Insurer, Employer plan"
+
+
+def test_each_debit_posting_is_its_own_part_even_for_one_payer() -> None:
+    report = analyze_receivables(
+        _load("""
+2026-02-01 * "Clinic" "visit" ^r1
+  Liabilities:Card          -150.00 CAD
+  Assets:AccountsReceivable  100.00 CAD
+  Assets:AccountsReceivable   50.00 CAD
+
+2026-02-10 * "Clinic" "follow-up" ^r1
+  Liabilities:Card           -20.00 CAD
+  Assets:AccountsReceivable   20.00 CAD
+"""),
+        CONFIG,
+        TODAY,
+    )
+
+    (item,) = report.open_items
+    assert [(p.payer, p.opened, p.expected) for p in item.parts] == [
+        ("Clinic", date(2026, 2, 1), Decimal("100.00")),
+        ("Clinic", date(2026, 2, 1), Decimal("50.00")),
+        ("Clinic", date(2026, 2, 10), Decimal("20.00")),
+    ]
 
 
 def test_credit_settles_the_part_of_its_payer() -> None:
@@ -518,6 +603,26 @@ def test_credit_settles_the_part_of_its_payer() -> None:
         ("Employer plan", Decimal("35.00"), Decimal("0.00")),
     ]
     assert item.payer == "Insurer"
+
+
+def test_credit_without_payee_is_matched_by_its_narration() -> None:
+    report = analyze_receivables(
+        _load(
+            SPLIT_VISIT
+            + """
+2026-02-20 * "Employer plan" ^r1
+  Assets:Bank                35.00 CAD
+  Assets:AccountsReceivable -35.00 CAD
+"""
+        ),
+        CONFIG,
+        TODAY,
+    )
+
+    assert _parts(report.open_items[0]) == [
+        ("Insurer", Decimal("140.00"), Decimal("140.00")),
+        ("Employer plan", Decimal("35.00"), Decimal("0.00")),
+    ]
 
 
 def test_payer_match_ignores_case_and_surrounding_space() -> None:
