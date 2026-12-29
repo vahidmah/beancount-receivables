@@ -31,7 +31,9 @@ def config_home(tmp_path: Path) -> Path:
 
 
 def _scan(text: str, env_overrides: dict[str, str]) -> subprocess.CompletedProcess[str]:
-    env = {k: v for k, v in os.environ.items() if k != "BETTERLEAKS_CONFIG"}
+    # Each test sets where the config comes from, so none of yours is read.
+    ignored = ("BETTERLEAKS_CONFIG", "XDG_CONFIG_HOME")
+    env = {k: v for k, v in os.environ.items() if k not in ignored}
     return subprocess.run(
         [str(SCRIPT), "stdin", "--redact", "--no-banner"],
         cwd=ROOT,
@@ -48,6 +50,23 @@ def test_uses_personal_rules_when_present(config_home: Path) -> None:
     outcome = _scan(f"see {TERM} here\n", {"XDG_CONFIG_HOME": str(config_home)})
     assert outcome.returncode == 1
     assert TERM.lower() not in (outcome.stdout + outcome.stderr).lower()
+
+
+@pytest.mark.parametrize("xdg_config_home", [None, ""], ids=["unset", "empty"])
+def test_falls_back_to_config_in_home(
+    tmp_path: Path, xdg_config_home: str | None
+) -> None:
+    personal_config = tmp_path / ".config" / "betterleaks" / "personal.toml"
+    personal_config.parent.mkdir(parents=True)
+    personal_config.write_text(PERSONAL_RULES)
+    overrides = {"HOME": str(tmp_path)}
+    if xdg_config_home is not None:
+        overrides["XDG_CONFIG_HOME"] = xdg_config_home
+
+    outcome = _scan(f"see {TERM} here\n", overrides)
+
+    assert outcome.returncode == 1
+    assert f"betterleaks: personal rules from {personal_config}" in outcome.stderr
 
 
 def test_uses_default_rules_without_personal_config(config_home: Path) -> None:
