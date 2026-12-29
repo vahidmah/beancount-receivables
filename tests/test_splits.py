@@ -80,6 +80,27 @@ def test_item_closed_by_a_write_off_is_skipped() -> None:
     assert splits["clinic"] == (Share("Insurer", Decimal("1")),)
 
 
+def test_refund_to_a_card_counts_as_a_payment() -> None:
+    body = """
+2026-03-04 * "Shop" "return" ^r1
+  Liabilities:Card          -60.00 CAD
+  Assets:AccountsReceivable  60.00 CAD
+
+2026-03-10 * "Shop" "refund" ^r1
+  Liabilities:Card           60.00 CAD
+  Assets:AccountsReceivable -60.00 CAD
+"""
+    assert learn_splits(_load(body)) == {"shop": (Share("Shop", Decimal("1")),)}
+
+
+def test_overpaid_item_is_not_learned_from() -> None:
+    splits = learn_splits(
+        _load(_visit("03-04", "v1", ("Insurer", "175.00"), ("Employer plan", "35.00")))
+    )
+
+    assert "clinic" not in splits
+
+
 def test_payee_without_a_fully_paid_item_has_no_split() -> None:
     splits = learn_splits(
         _load(
@@ -129,6 +150,33 @@ def test_other_accounts_are_ignored_unless_configured() -> None:
     assert learn_splits(_load(body), account="Assets:Owed") == {
         "friend": (Share("Friend", Decimal("1")),)
     }
+
+
+def test_each_currency_of_a_link_is_its_own_item() -> None:
+    body = (
+        _visit("03-04", "v1", ("Insurer", "175.00"))
+        + """
+2026-03-05 * "Clinic" "visit, billed in USD" ^v1
+  Liabilities:Card          -50.00 USD
+  Assets:AccountsReceivable  50.00 USD
+"""
+    )
+
+    assert learn_splits(_load(body)) == {"clinic": (Share("Insurer", Decimal("1")),)}
+
+
+def test_payee_and_payer_fall_back_to_the_narration() -> None:
+    body = """
+2026-03-04 * "Clinic" ^v1
+  Liabilities:Card          -175.00 CAD
+  Assets:AccountsReceivable  175.00 CAD
+
+2026-03-20 * "Insurer" ^v1
+  Assets:Bank                175.00 CAD
+  Assets:AccountsReceivable -175.00 CAD
+"""
+
+    assert learn_splits(_load(body)) == {"clinic": (Share("Insurer", Decimal("1")),)}
 
 
 def test_unlinked_entries_are_ignored() -> None:
