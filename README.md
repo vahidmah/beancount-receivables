@@ -7,7 +7,7 @@ Track money you expect back in [Beancount](https://github.com/beancount/beancoun
 
 ## How it works
 
-Each receivable is identified by a **link** (`^…`). The purchase that debits your receivables account and every refund, payout or write-off that credits it share the same link. An item is open while its postings under that link don't sum to zero.
+Each receivable is identified by a **link** (`^…`). The purchase that debits your receivables account and every refund, payout or write-off that credits it share the same link. An item is open while its postings under that link sum to more than zero.
 
 ```beancount
 2026-11-02 * "Shop" "laptop, employer reimburses" ^laptop #work
@@ -223,7 +223,7 @@ Insurer's payment matches the 140.00 it still owes on `^visit-1`, the open item 
 
 `suggest_links` calls `new_link` once for each new item, and the link it returns must be unused anywhere in the ledger or the new batch. The example collects the links in both, and records each link it hands out, so two purchases on the same day get different links. The format is up to you.
 
-Only names exported from `beancount_receivables` are public.
+What is public, and what counts as a breaking change, is in the [design rules](https://github.com/vahidmah/beancount-receivables/blob/main/AGENTS.md#design-rules).
 
 ## Contributing
 

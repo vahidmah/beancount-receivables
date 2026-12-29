@@ -1,206 +1,208 @@
 # Architecture
 
-For contributors and importer authors. It explains how the package is put together and the rules it keeps. How to use it is in the [README](../README.md).
+For contributors and importer authors: how the package is put together, the ideas behind it and the rules it keeps. How to use it is in the [README](../README.md). This document explains concepts and reasons. The exact rules are in the docstrings of the functions it names, and the tests pin them.
 
 ## Goals and constraints
 
-- **Make it impossible to forget a refund.** Problems surface as Beancount errors, which `bean-check` and Fava both show without the user going to look.
+- **No refund forgotten quietly.** Problems surface as Beancount errors, so `bean-check` fails and Fava shows them on its Errors page.
 - **Read-only.** The plugin and the Fava page never change or add entries. Only an importer, under the user's control, writes links.
-- **Usable without Fava.** The core and the plugin depend only on `beancount`. Fava is an optional extra (`[fava]`), and a test checks that importing the plugin never imports Fava.
-- **Strict checks.** ruff formats and lints, mypy runs in strict mode, and tests must reach 100% branch coverage. All are configured in `pyproject.toml`. pre-commit runs them on every commit, with a secrets scan of the staged changes, and scans the whole history and all commit messages before each push. [CI](../.github/workflows/ci.yml) runs the same checks, history scan included, on every push to `main` and every pull request, so they also cover commits made without the hooks.
+- **Usable without Fava.** The core and the plugin depend only on `beancount`. Fava is an optional extra (`[fava]`), and [a test](../tests/test_package_boundary.py) checks that importing the plugin never imports Fava.
+- **Strict checks.** ruff formats and lints, mypy runs in strict mode, and tests must reach 100% branch coverage, as configured in [`pyproject.toml`](../pyproject.toml). When they run is in [CONTRIBUTING.md](../CONTRIBUTING.md#when-the-checks-run).
 - **Exact money.** Amounts are `Decimal`, and totals are kept per currency, never added across currencies.
+
+## Terms
+
+The code and the docs use these words, one per concept.
+
+| Term | Meaning | In the code |
+|---|---|---|
+| Receivables account | The account tracked, `Assets:AccountsReceivable` unless configured. | `ReceivablesConfig.account` |
+| Receivable | Money expected back. Each one is tracked as an item. | |
+| Link | A Beancount link (`^…`) shared by every entry of one item. | |
+| Item | What one link owes in one currency: its debits less its credits. Open while that's above zero; below zero it's overpaid. | `OpenItem` |
+| Part | One debit posting of an item, owed by one payer. | `Part` |
+| Payer | Who owes a part: usually `expect-from`, else the payee. `analyze_receivables` gives the full order. | `Part.payer` |
+| Credit | A posting that reduces an item: a refund, a payout or a write-off. Not "deposit", which the examples keep for money paid and expected back, such as a hotel deposit. | |
+| Write-off | A credit for money that won't come back, posted to an account outside `Assets:` and `Liabilities:`, usually an expense. | |
+| Cutoff | The date the plugin checks from. Earlier postings, and links first used earlier, are legacy: they count towards the balance but aren't tracked as items. | `ReceivablesConfig.cutoff` |
+| Due date | When an item turns overdue: its `expect-by`, else its first debit's date plus the grace period. | `OpenItem.expected_by` |
+| Grace period | The `days` configuration key. | `ReceivablesConfig.grace_days` |
+| Split | How a payee's last fully paid item was shared between payers, used to divide a new purchase into parts. | `learn_splits` |
+| Combination | Open parts of the credit's payer whose amounts add up to it exactly. | `match_credit` |
+| Settlement | A suggestion that links a new credit to the one combination it fits. | `Settlement` |
+| Review | A suggestion that flags a new entry for the user, listing the combinations it fits, if any. | `Review` |
 
 ## Components
 
 ```mermaid
+%%{init: {"flowchart": {"nodeSpacing": 70, "rankSpacing": 70}}}%%
 flowchart TB
-  LEDGER[(ledger files)]
   IMP["an importer<br/>(user's own code)"]
+  LEDGER[(ledger files)]
   subgraph pkg [beancount_receivables]
-    PLUGIN["plugin<br/>Beancount plugin"]
+    SUGGEST["suggest, splits, matching<br/>suggest_links(), apply_suggestions()"]
+    PLUGIN["plugin<br/>Beancount plugin, config_from_options()"]
     EXT["fava_extension<br/>Expected Refunds page"]
-    MATCH["suggest, splits, matching<br/>suggest_links()"]
     CORE["core<br/>analyze_receivables()"]
   end
   ERR["load errors<br/>bean-check / Fava Errors page"]
   PAGE["HTML<br/>Fava page"]
-  LEDGER -->|"parsed entries"| PLUGIN
-  LEDGER -->|"all entries + plugin config"| EXT
-  IMP -->|"ledger + new entries"| MATCH
+  IMP <-->|"entries ⇄ suggestions"| SUGGEST
+  IMP --->|"options"| PLUGIN
+  LEDGER -->|"entries + plugin line"| PLUGIN
+  LEDGER -->|"entries + options"| EXT
+  EXT -->|"options"| PLUGIN
+  SUGGEST -->|"link, payer and<br/>credit rules"| CORE
   PLUGIN -->|"entries + config"| CORE
   EXT -->|"entries + config"| CORE
-  MATCH -->|"shared rules"| CORE
-  PLUGIN --> ERR
-  EXT --> PAGE
+  PLUGIN -->|"issues as errors"| ERR
+  EXT -->|"open items<br/>and issues"| PAGE
 ```
 
 | Module | Depends on | Responsibility |
 |---|---|---|
-| [`core`](../src/beancount_receivables/core.py) | beancount | Parses the config, groups receivable postings by link, and builds open items and issues. Pure: the clock is passed in as `today`. |
-| [`plugin`](../src/beancount_receivables/plugin.py) | core | Beancount plugin entry point. Turns issues into load errors and returns the entries unchanged. |
-| [`fava_extension`](../src/beancount_receivables/fava_extension.py) | core, plugin, fava | Finds the plugin directive in the ledger options, reuses its config, and renders [`templates/OpenReceivablesReport.html`](../src/beancount_receivables/templates/OpenReceivablesReport.html). |
-| [`splits`](../src/beancount_receivables/splits.py) | core | Learns how payers shared each payee's last fully paid item (`learn_splits`), and divides a new amount the same way (`apply_split`). |
-| [`matching`](../src/beancount_receivables/matching.py) | core | Finds the combinations of a payer's open parts that add up to a credit (`match_credit`). |
-| [`suggest`](../src/beancount_receivables/suggest.py) | core, splits, matching | Walks an importer's new entries and returns suggestions (`suggest_links`), and applies them to the entries (`apply_suggestions`). See [Importer integration](#importer-integration). |
+| [`core`](../src/beancount_receivables/core.py) | beancount | Parses the config, groups receivable postings into items, and builds open items and issues. Pure: the clock is passed in as `today`. |
+| [`plugin`](../src/beancount_receivables/plugin.py) | core | Beancount plugin entry point. Turns issues into load errors and returns the entries unchanged. Also reads a loaded ledger's plugin line (`config_from_options`) for the Fava page and importers. |
+| [`fava_extension`](../src/beancount_receivables/fava_extension.py) | core, plugin, fava | Reuses the plugin line's config and renders [`templates/OpenReceivablesReport.html`](../src/beancount_receivables/templates/OpenReceivablesReport.html). |
+| [`splits`](../src/beancount_receivables/splits.py) | core | Learns each payee's split (`learn_splits`) and divides a new amount by it (`apply_split`). |
+| [`matching`](../src/beancount_receivables/matching.py) | core | Finds the combinations of a payer's open parts that fit a credit (`match_credit`). |
+| [`suggest`](../src/beancount_receivables/suggest.py) | core, splits, matching | Suggests links and parts for an importer's new entries (`suggest_links`) and applies them (`apply_suggestions`). |
 
-The public API is whatever [`__init__.py`](../src/beancount_receivables/__init__.py) exports. Everything else may change without notice.
+What is public, and what counts as a breaking change, is in [AGENTS.md](../AGENTS.md#design-rules).
 
-## How a ledger is analysed
+## How a ledger is analyzed
 
-`analyze_receivables` makes one pass over the entries in date order:
+[`analyze_receivables`](../src/beancount_receivables/core.py) groups the postings to the receivables account into items by link and currency, and reports what is wrong as issues. The plugin turns the issues into load errors, and the Fava page lists the open items. The docstring of `analyze_receivables` lists the rules: legacy postings, how a posting finds its link, when an item is closed, open or overpaid, its due date, and who owes each part. Three ideas explain them:
 
-1. For every posting to the configured account, it adds the amount to that currency's balance.
-2. **Before the cutoff:** it records the transaction's links as legacy and stops there.
-3. **Attribution:** it finds which link the posting belongs to. The posting's `receivable` metadata wins, and must name one of the transaction's links. Otherwise the transaction's only link is used. No link gives `unlinked`; several links without metadata give `ambiguous-link`.
-4. **Legacy links:** a posting on a legacy link is ignored. If it's a new debit, it raises `legacy-link-reused`, so a new receivable can't vanish into old history.
-5. **Grouping:** it groups postings by (link, currency). A group that sums to zero is closed. A positive group is an open item, overdue once `today` is past its due date. A negative group, or one with no debit, is `overpaid`.
+- **Every posting that isn't legacy belongs to exactly one item**, or the account's balance can't be explained. A posting without a link, or with several links and no `receivable` metadata, is therefore an issue, not a guess.
+- **An item can be owed by several payers.** Each debit posting is a part with its own payer, and a credit goes first to the parts of the payer who sent it. The rest goes to the other parts, so any credit under the link counts, a write-off included.
+- **The cutoff lets an existing ledger adopt links** without linking its history ([ADR 0001](adr/0001-links-identify-receivables.md)).
 
-Each debit posting is a **part** with one payer: the posting's `expect-from`, else the transaction's, else the payee, else the narration. Credits are spread over the parts: first to parts whose payer matches the credit's payee (ignoring case and surrounding spaces), then to the remaining parts oldest first. So the parts always add up to the item's outstanding amount, and a write-off booked under any name still closes the item. An item's displayed payer is every payer whose part is still unpaid. Its tags are all the tags on its debits.
-
-### Lifecycle of one receivable
+### Lifecycle of one item
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Open: debit with link
+  state "Not yet due" as NotDue
+  state Open {
+    direction LR
+    NotDue --> Overdue: past its due date
+    Overdue --> NotDue: expect-by moved later
+  }
+  [*] --> Open: debit with a link
+  [*] --> Overpaid: credit on a link<br/>with no debit
   Open --> Open: partial credit
-  Open --> Overdue: today > expected_by
-  Overdue --> Open: expect-by moved later
   Open --> Closed: credits = debits
-  Overdue --> Closed: credits = debits
   Open --> Overpaid: credits > debits
-  Overdue --> Overpaid: credits > debits
-  Closed --> Open: another debit on the same link
+  Closed --> Open: another debit
+  Closed --> Overpaid: another credit
   Overpaid --> Closed: correction
+  Overpaid --> Open: a debit that<br/>exceeds the credits
 ```
 
 ## Importer integration
 
-The decision record is [ADR 0002](adr/0002-importer-matching.md). The examples use the entries of the [demo ledger](demo.beancount).
+The decision record is [ADR 0002](adr/0002-importer-matching.md).
 
-Importers produce new entries before they're written to the ledger. `suggest_links` takes the existing entries plus the new ones and returns **suggestions**. `apply_suggestions` turns them into edited entries. The importer decides whether to use them, and supplies its own link format through a `new_link` function. The package never edits files.
+An importer produces new entries before they're written to the ledger. [`suggest_links`](../src/beancount_receivables/suggest.py) takes the existing entries and the new ones and returns suggestions, and [`apply_suggestions`](../src/beancount_receivables/suggest.py) returns the new entries with them applied. Their docstrings say what each kind of entry gets. The importer decides which suggestions to keep, and supplies its own link format through a `new_link` function. The package never edits files. The README's [importer examples](../README.md#using-it-from-an-importer) show a run on the demo ledger.
 
-Two ideas carry the whole design:
+Two ideas carry the design:
 
-- **A part** is one debit posting to the receivables account, with one payer (`expect-from` on the posting, else on the transaction, else the payee). An item, meaning one link, can have several parts: a 175.00 visit can be a 140.00 part for `Insurer` and a 35.00 part for `Employer plan`.
-- **A split** is how a payee's past items were divided between payers. It's learned from history and written into each new purchase as parts. The importer never computes shares behind your back: you see them in the ledger and can edit them.
+- **Parts.** Because an item can have [several payers](#how-a-ledger-is-analyzed), a payout can be matched to the share it pays.
+- **A split** is learned from history and written into each new purchase as parts. The user sees the shares in the ledger and can edit them, instead of the package recomputing them unseen on every run.
 
 ### One import, end to end
 
 ```mermaid
 sequenceDiagram
-  autonumber
   participant I as Importer
   participant S as suggest_links
   participant L as learn_splits
   participant M as match_credit
   participant A as apply_suggestions
   I->>S: existing entries, new entries, new_link
-  S->>S: open parts from the linked existing entries, all dates
+  S->>S: open parts of every linked existing entry
   S->>L: existing entries
-  L-->>S: split per payee, e.g. Clinic = 80% Insurer + 20% Employer plan
-  loop each new entry without links, oldest first
-    alt debit to receivables
+  L-->>S: split per payee
+  loop each new transaction, oldest first
+    alt has links
+      S->>S: its postings update the open parts
+    else debits to receivables only
       S->>I: new_link(entry)
       I-->>S: link
       S->>S: parts from the payee's split, added to the open parts
-    else credit to receivables
+    else credits to receivables only, in one currency
       S->>M: open parts, payer, amount, currency, date
-      M-->>S: combinations that add up exactly, and whether the search finished
-      alt exactly one combination, search finished
-        S->>S: Settlement, and those parts are no longer open
-      else several, or the search stopped early
-        S->>S: Review with the combinations
+      M-->>S: combinations, and whether the search finished
+      alt one combination, search finished
+        S->>S: Settlement, and its parts are no longer open
+      else other combinations found
+        S->>S: Review listing them
+      else none
+        S->>S: no suggestion
       end
     end
   end
-  Note over S: An entry that already has links only updates the open parts
   S-->>I: suggestions
   I->>A: new entries + suggestions
-  A-->>I: entries with links and split postings, reviews flagged "!" with receivable-candidates
+  A-->>I: entries with links and parts, reviews flagged "!"
 ```
 
-Entries are handled in date order, whatever order the importer passes them in, and the open parts are updated after each one. That's what lets a purchase and its refund in the same import find each other (step 7, then step 8). It also stops two deposits in one import from settling the same part (step 11).
+New entries are taken in date order, whatever order the importer passes them in (entries on the same day keep theirs), and the open parts are updated after each one. That lets a purchase and its refund in the same import find each other, and stops two credits in one import from settling the same part.
 
 ### How a split is learned
 
 ```mermaid
-sequenceDiagram
-  participant L as learn_splits
-  participant H as Ledger history
-  participant N as New purchase
-  L->>H: closed items with payee "Clinic", newest first
-  H-->>L: ^visit-3: debit 175.00 USD on 2026-11-12
-  L->>H: credits on ^visit-3
-  H-->>L: 140.00 from Insurer, other leg Assets:Bank
-  H-->>L: 35.00 from Employer plan, other leg Assets:Bank
-  Note over L: Both credits come from cash accounts, so both are payments.<br/>They add up to the whole 175.00, so the item was fully paid by payers.<br/>Split: Insurer 140/175 = 80%, Employer plan 35/175 = 20%
-  L->>N: Clinic visit on 2026-12-01, 175.00 USD
-  Note over N: Insurer part = 175.00 × 80% = 140.00<br/>Employer plan part = 175.00 − 140.00 = 35.00<br/>(the last part takes the rounding remainder, so the parts always add up)<br/>These are the two parts of ^visit-1 in the demo.
-```
-
-Which past item is used:
-
-```mermaid
 flowchart TD
-  A["Closed items with the same payee,<br/>newest first"] -- "next item" --> B{"Every credit's other leg<br/>is a cash or card account?"}
-  B -- "no: a write-off such as Expenses:Health" --> X["Skip this item:<br/>it wasn't fully paid by payers"]
+  A["Closed items with the same payee,<br/>newest first"] -- "next item" --> B{"Every credit a payment:<br/>its other postings under Assets: or Liabilities:?"}
+  B -- "no, for example a write-off to Expenses:Health" --> X["Skip this item:<br/>payers didn't pay all of it"]
   X --> A
-  B -- yes --> D["Use it: each payer's share =<br/>what it paid ÷ amount owed"]
-  A -- "none left" --> E["No split: one part,<br/>payer = expect-from or payee"]
+  B -- yes --> D["Use it: each payer's share =<br/>what it paid ÷ what was owed"]
+  A -- "none left" --> E["No split: the purchase keeps its own parts"]
 ```
 
-Only the **most recent** fully paid item counts. When coverage changes, the next fully paid item teaches the new split, and nothing older needs correcting.
+Only the most recent fully paid item counts. When coverage changes, the next fully paid item teaches the new split, and nothing older needs correcting.
 
-### How a deposit is matched
+### How a credit is matched
 
 ```mermaid
 flowchart TD
-  A["Credit to receivables, no link"] --> B["Open parts whose payer matches the credit's payee,<br/>same currency, dated on or before the credit"]
-  B --> C["Group the parts by amount. For Insurer's 292.00 payout<br/>on 2026-11-30: 152.00 × 1, 140.00 × 1"]
+  A["New credit, no link,<br/>one currency"] --> B["Open parts of the credit's payer,<br/>same currency, dated on or before the credit"]
+  B --> C["Group the parts by amount still owed"]
   C --> D{"Combinations of amounts<br/>that add up exactly"}
-  D -- "exactly one, here 152.00 + 140.00" --> E["Apply: oldest parts within each amount,<br/>one receivable posting per part"]
-  D -- none --> F["No change: the plugin reports it as unlinked"]
-  D -- "two or more,<br/>or search stopped early" --> G["Review: flagged !, nothing linked,<br/>receivable-candidates lists them"]
+  D -- "exactly one, search finished" --> E["Settlement: the oldest parts of each amount"]
+  D -- "none found" --> F["No suggestion: the plugin reports it as unlinked"]
+  D -- "two or more, or any found by a search<br/>that stopped early" --> G["Review: flagged !, nothing linked,<br/>receivable-candidates lists them"]
 ```
 
-Parts with the same amount are interchangeable: whichever ones are chosen, every total comes out the same. So "only one combination" is decided on amounts, not on individual parts. That keeps the search small when one payer has many identical claims open.
+Parts that still owe the same amount count as one choice, and the oldest are taken. Taking another would settle a different item but leave the payer owing the same total, so it isn't treated as a second combination that needs review. Counting amounts instead of parts also keeps the search small when one payer has many identical claims open.
 
-| New entry | Suggestion |
-|---|---|
-| Debit, no link | New link; parts from the payee's learned split, or one part when there is none |
-| Credit, exactly one combination | Links, plus one posting per part with `receivable` metadata |
-| Credit, several combinations | `Review`: flagged `!`, with `receivable-candidates: "a | b+c"` listing them |
-| Credit, no combination | Nothing; the plugin reports it as `unlinked` |
-| Entry with a debit and a credit to receivables, or in two currencies | Nothing |
+Two limits keep a single credit from slowing an import: a cap on the combinations collected and a step budget for the search (`DEFAULT_OPTION_LIMIT` and `DEFAULT_MAX_STEPS` in [`matching.py`](../src/beancount_receivables/matching.py)). A search that stops early is never treated as unique.
 
-Linked items from before the plugin's `cutoff` take part in matching, because payers often settle old claims late. An importer gets the account from the ledger's plugin line with `config_from_options`, so there is one configuration.
-
-Two limits keep a single deposit from slowing an import: at most 5 combinations are collected, and the search stops after 100,000 steps. A search that stops early is never treated as unique, even if it had found only one combination so far.
+Matching and split learning ignore the cutoff: payers often settle old claims late, and a split is best learned from all the history there is. An importer gets the account from the ledger's plugin line with `config_from_options`, so there is one configuration.
 
 ## Demo ledger
 
-The README's screenshot and its ledger examples come from [`demo.beancount`](demo.beancount), a synthetic ledger with one example of each case. [`tests/test_demo_ledger.py`](../tests/test_demo_ledger.py) checks three things:
-
-- what the page should show on the date the screenshot was taken, so a change that alters the page fails the test;
-- that every entry in the README's `beancount` blocks appears word for word in the demo;
-- that each README Python example followed by a `text` block prints exactly that text when it runs on the demo, saved as `demo.beancount` as the README says.
+The README's screenshot and its ledger examples come from [`demo.beancount`](demo.beancount), a synthetic ledger with one example of each case. [`tests/test_demo_ledger.py`](../tests/test_demo_ledger.py) fails when they no longer match it; its test names say what each one checks.
 
 Fava uses the real date, so items turn overdue as time passes. To retake the screenshot:
 
-1. Move the demo's dates, the README's example dates and the test's `SCREENSHOT_DATE` forward to the day you take it. The test fails until the README and the demo agree again.
+1. Move these dates forward by the same number of days, so that the screenshot's date becomes the day you take it:
+   - every date in the demo, and the date in its header comment;
+   - the README's copies of demo entries, the date its first importer example passes, and the dates in its prose;
+   - the README's importer statement, which must stay dated after the demo, and the output shown below it;
+   - `SCREENSHOT_DATE` in the test.
+
+   The test fails until the entries, the Python output and the checked open items agree again. It doesn't read the README's prose, so check those dates by hand.
 2. Run `uv run fava docs/demo.beancount` and open Expected Refunds.
 3. In the browser's responsive design mode, set the width to 1200, the height to about 600 (just enough for the sidebar), and the device pixel ratio to 2, so the text stays sharp on high-density screens. Capture the full page, which gives an image 2400 px wide, and save it as [`images/fava-page.png`](images/fava-page.png).
 
 ## Risks and technical debt
 
-- **README links point to `main`.** PyPI shows the README without the repository, so its links and image are absolute URLs to the `main` branch, and a test rejects relative ones. Every release's PyPI page therefore shows the current docs and screenshot, which may describe newer behaviour. Revisit at 1.0: link to the release tag, or rewrite the links when building. Before the first upload, check the rendered page on TestPyPI, including in-page links such as `#common-cases`.
-
-- **Type checking** uses Beancount's own type information. The package passes `mypy --strict` with only its own config, tested with Beancount 3.2.3. Older 3.x releases haven't been checked.
-- **Python version:** `requires-python = ">=3.13"` because that's the only version tested. Widen it once CI runs more versions.
-- **Licence:** MIT. It is compatible with Beancount's GPL-2.0-only, but a distribution that bundles both is covered by the GPL. Apache-2.0 was rejected because it is incompatible with GPL-2.0-only.
-- **Payer matching uses text** (payee names). Banks rename payees, and a renamed payee won't match until `expect-from` is updated.
+- **README links point to `main`.** PyPI shows the README without the repository, so its links and image are absolute URLs to the `main` branch, as [AGENTS.md](../AGENTS.md#documentation) requires. Every release's PyPI page therefore shows the current docs and screenshot, which may describe newer behavior. Revisit at 1.0: link to the release tag, or rewrite the links when building. Checking the rendered page before the first upload is on the [go-public checklist](https://github.com/vahidmah/beancount-receivables/issues/3).
+- **Type checking** uses Beancount's own type information. The package passes `mypy --strict` with only its own config, checked against the Beancount version locked in [`uv.lock`](../uv.lock). [`pyproject.toml`](../pyproject.toml) also allows older releases, which haven't been checked.
+- **Python version:** `requires-python` has no upper bound, but [CI](../.github/workflows/ci.yml) tests only its lowest version. Add versions to CI as they come out.
+- **Payer matching uses text** (payee names), so a renamed payee won't match until `expect-from` is updated ([ADR 0002](adr/0002-importer-matching.md#consequences)).
 
 ## Decisions
 
-- [ADR 0001: Links identify receivables](adr/0001-links-identify-receivables.md)
-- [ADR 0002: Importer matching rules](adr/0002-importer-matching.md)
+The decisions behind the design, and the options rejected, are recorded in [docs/adr/](adr/).

@@ -5,7 +5,7 @@ default_stages: [pre-commit]
 repos:
   - repo: local
     hooks:
-      # scripts/betterleaks adds personal rules when present (see AGENTS.md).
+      # scripts/betterleaks adds personal rules when present (see CONTRIBUTING.md).
       # The staged command matches the upstream hook in betterleaks'
       # .pre-commit-hooks.yaml.
       - id: betterleaks
