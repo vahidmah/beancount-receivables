@@ -49,10 +49,12 @@ select = [
     "PT",      # pytest style
     "N",       # naming
     "RUF",     # ruff-specific
+    "PGH",     # pygrep-hooks: no blanket type: ignore or noqa, no invalid mock calls
 ]
 
 [tool.mypy]
 strict = true
+enable_error_code = ["ignore-without-code"]
 
 [dependency-groups]
 dev = [
