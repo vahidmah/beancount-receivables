@@ -3,8 +3,7 @@
 The importer passes the ledger as it is plus the entries it is about to add.
 New entries are handled oldest first, and what is still open is updated after
 each one, so a purchase and its refund in the same batch find each other and
-two deposits never settle the same part. Only entries without any link get
-suggestions; linked ones just update what is open.
+two credits never settle the same part.
 """
 
 from __future__ import annotations
@@ -192,6 +191,26 @@ def suggest_links(
     `new_link` must return a link not used anywhere in the ledger or batch.
     Suggestions refer to positions in `new` and come in the order the entries
     were considered: by date, then by position.
+
+    The open parts start as those of every linked entry in `existing`,
+    whatever its date: there is no cutoff. Each new transaction then gets at
+    most one suggestion, from the first of these that fits:
+
+    - Has links: none. Its receivable postings update the open parts.
+    - Has a receivable posting without a booked amount: `Review` with no
+      options, since nothing can be matched yet.
+    - Only debits to `account`: `NewReceivable` with a link from `new_link`.
+      With one receivable posting and no `expect-from`, its parts follow the
+      payee's split from `learn_splits` (the payee, else the narration, as in
+      `analyze_receivables`). They are empty when there is no split, or the
+      payee is its only payer.
+    - Only credits to `account`, in one currency: `match_credit` over the
+      payer's open parts. The only combination of a finished search gives a
+      `Settlement`, and its parts are no longer open. Any other combinations
+      found give a `Review` listing them. No combination gives nothing, and
+      the plugin then reports the credit as unlinked.
+    - Anything else (debits and credits, or credits in several currencies):
+      none.
     """
     existing = list(existing)
     ledger = _Ledger()
@@ -282,8 +301,22 @@ def apply_suggestions[EntryT](
 ) -> list[EntryT]:
     """Return `new` with each suggestion applied; other entries are unchanged.
 
-    Raises ValueError if a suggestion doesn't point at a transaction in `new`,
-    which means it was made for a different list of entries.
+    - `NewReceivable` adds its link. When it has parts, they replace the
+      receivable posting, one posting per part, each with `expect-from`
+      unless its payer is the payee.
+    - `Settlement` adds its links. When there are several, they replace the
+      receivable postings, one per link, each with `receivable` metadata
+      naming it.
+    - `Review` flags the entry `!`. When it has options, they are listed in
+      `receivable-candidates` metadata, such as `"a | b+c"`: links of one
+      option joined by `+`, options by ` | `.
+
+    `new` must be the list `suggest_links` was given, in the same order,
+    because suggestions refer to entries by position. Suggestions may be
+    dropped, but a `Settlement` may name a link from a `NewReceivable` in the
+    same batch: keep both or drop both. Raises ValueError if a suggestion
+    doesn't point at a transaction in `new`, which means it was made for a
+    different list.
     """
     result = list(new)
     for suggestion in suggestions:
