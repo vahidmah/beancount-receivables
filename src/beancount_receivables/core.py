@@ -2,7 +2,7 @@
 
 Each receivable is identified by a transaction link: the purchase that debits
 the account and every refund, payout or write-off that credits it share the
-same link. A link whose postings do not sum to zero is an open item.
+same link. A link whose postings sum to more than zero is an open item.
 """
 
 from __future__ import annotations
@@ -63,7 +63,10 @@ def same_payer(a: str, b: str) -> bool:
 
 @dataclass(frozen=True)
 class Part:
-    """The share of an item one payer is expected to pay back."""
+    """One debit posting of an item, owed by one payer.
+
+    `received` is how much of `expected` has come back so far.
+    """
 
     payer: str
     opened: date
@@ -77,6 +80,8 @@ class Part:
 
 @dataclass(frozen=True)
 class OpenItem:
+    """One open item. `tags` are those of all its debits, sorted."""
+
     link: str
     currency: str
     parts: tuple[Part, ...]
@@ -120,6 +125,11 @@ def _by_currency(pairs: Iterable[tuple[str, Decimal]]) -> dict[str, Decimal]:
 
 @dataclass(frozen=True)
 class ReceivablesReport:
+    """What `analyze_receivables` found on `as_of`.
+
+    `open_items` are sorted by opening date, then link.
+    """
+
     as_of: date
     open_items: tuple[OpenItem, ...]
     issues: tuple[ReceivableIssue, ...]
@@ -226,7 +236,7 @@ def _posting_payer(tx: Transaction, posting: Posting) -> str:
 
 
 def _allocate(debits: Sequence[_Debit], credits: Iterable[_Credit]) -> list[Decimal]:
-    """Spread credits over parts: the credit's own payer first, then oldest first.
+    """Spread credits over parts: the credit's own payer first, then entry order.
 
     The caller guarantees credits never exceed debits, so nothing is left over.
     """
@@ -392,9 +402,30 @@ def analyze_receivables(
 ) -> ReceivablesReport:
     """Find open, overdue and badly linked receivables.
 
-    Postings before `config.cutoff`, and links first used before it, are
-    legacy: they count towards the balance but raise no issues. Non-transaction
-    entries are ignored, so a whole ledger can be passed in.
+    Only postings to `config.account` with a booked amount count. Each one
+    adds to its currency's `balance`. Non-transaction entries are ignored, so
+    a whole ledger can be passed in. Entries are taken in the order given:
+    pass them in date order, as a loaded ledger is.
+
+    - Legacy: postings before `config.cutoff` and links first used before it
+      raise no issues. A new debit on such a link is `LEGACY_LINK_REUSED`;
+      a credit on one is ignored.
+    - Link: a posting's `receivable` metadata names its link, which must be
+      one of the transaction's links. Without it, the transaction's only
+      link is used. No link is `UNLINKED`; anything else is
+      `AMBIGUOUS_LINK`. Each transaction gets at most one of these issues.
+    - Item: the postings of one link and currency. An item that sums to zero
+      is closed and not reported. One that sums below zero, or has no debit,
+      is `OVERPAID`. Any other is an open item.
+    - Due date: the first `expect-by` on the item's debit transactions, else
+      its first debit's date plus `config.grace_days`. An `expect-by` that
+      isn't a date is `INVALID_METADATA`, and the grace period applies. An
+      item is `OVERDUE` once `today` is past its due date.
+    - Parts: each debit posting is a part, owed by the posting's
+      `expect-from`, else the transaction's, else the payee, else the
+      narration. A credit goes first to the parts whose payer is the credit's
+      payee, else its narration (compared with `same_payer`), then to the
+      other parts in entry order.
     """
     legacy_links: set[str] = set()
     groups: dict[tuple[str, str], _Group] = defaultdict(_Group)
