@@ -178,6 +178,22 @@ def test_debit_that_already_names_its_payer_is_not_split() -> None:
     assert suggestions == [NewReceivable(0, "new1", ())]
 
 
+def test_debit_already_split_into_parts_keeps_its_parts() -> None:
+    new, suggestions = _suggest(
+        PAID_VISIT,
+        """
+2026-03-01 * "Clinic" "visit"
+  Liabilities:Card          -200.00 CAD
+  Assets:AccountsReceivable  100.00 CAD
+  Assets:AccountsReceivable  100.00 CAD
+""",
+    )
+
+    assert suggestions == [NewReceivable(0, "new1", ())]
+    (tx,) = apply_suggestions(new, suggestions)
+    assert _ar_postings(tx) == [(D("100.00"), {}), (D("100.00"), {})]
+
+
 def test_credit_matching_one_open_part_gets_its_link() -> None:
     existing = """
 2026-02-01 * "Clinic" "visit" ^v1
@@ -257,7 +273,7 @@ def test_purchase_and_refund_in_the_same_batch_find_each_other() -> None:
     ]
 
 
-def test_two_deposits_never_settle_the_same_part() -> None:
+def test_two_credits_never_settle_the_same_part() -> None:
     existing = """
 2026-02-01 * "Therapist" "visit" ^t1
   Liabilities:Card          -152.00 CAD
@@ -269,14 +285,14 @@ def test_two_deposits_never_settle_the_same_part() -> None:
   Assets:AccountsReceivable  152.00 CAD
     expect-from: "Insurer"
 """
-    deposit = """
+    credit = """
 2026-02-{day} * "Insurer" "claim"
   Assets:Bank                152.00 CAD
   Assets:AccountsReceivable -152.00 CAD
 """
     _, suggestions = _suggest(
         existing,
-        deposit.format(day="20") + deposit.format(day="21") + deposit.format(day="22"),
+        credit.format(day="20") + credit.format(day="21") + credit.format(day="22"),
     )
 
     assert suggestions == [
@@ -461,6 +477,24 @@ def test_apply_rejects_a_suggestion_outside_the_entry_list(index: int) -> None:
         apply_suggestions(new, [NewReceivable(index, "x", ())])
 
 
+def test_suggestions_count_positions_among_all_new_entries() -> None:
+    new, errors, _ = parser.parse_string("""
+2026-03-01 balance Assets:Bank  0.00 CAD
+
+2026-03-01 * "Store" "return pending"
+  Liabilities:Card          -50.00 CAD
+  Assets:AccountsReceivable  50.00 CAD
+""")
+    assert not errors, errors
+
+    suggestions = suggest_links([], new, _Links())
+
+    assert suggestions == [NewReceivable(1, "new1", ())]
+    _, purchase = apply_suggestions(new, suggestions)
+    assert isinstance(purchase, Transaction)
+    assert purchase.links == frozenset({"new1"})
+
+
 def _unbooked(body: str) -> Transaction:
     entries, errors, _ = parser.parse_string(body)
     assert not errors, errors
@@ -505,3 +539,10 @@ def test_entry_with_an_unbooked_receivable_amount_is_flagged(
     (tx,) = apply_suggestions([unbooked], suggestions)
     assert tx.flag == "!"
     assert "receivable-candidates" not in tx.meta
+
+
+def test_linked_entry_with_an_unbooked_amount_gets_no_suggestion() -> None:
+    linked = _unbooked(ELIDED_CREDIT.replace('"claim"\n', '"claim" ^v1\n'))
+    assert linked.links == frozenset({"v1"})
+
+    assert suggest_links([], [linked], _Links()) == []
