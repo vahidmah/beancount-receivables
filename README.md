@@ -1,5 +1,8 @@
 # beancount-receivables
 
+[![CI](https://github.com/vahidmah/beancount-receivables/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/vahidmah/beancount-receivables/actions/workflows/ci.yml?query=branch%3Amain)
+[![PyPI](https://img.shields.io/pypi/v/beancount-receivables)](https://pypi.org/project/beancount-receivables/)
+
 Track money you expect back in [Beancount](https://github.com/beancount/beancount): store returns, insurance claims, employer reimbursements, deposits and money lent. A Beancount plugin reports every refund that is overdue or can't be traced. An optional [Fava](https://github.com/beancount/fava) page, Expected Refunds, lists everything you're still owed.
 
 > [!WARNING]
