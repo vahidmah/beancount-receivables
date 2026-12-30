@@ -40,24 +40,36 @@ REVIEW_FLAG = "!"
 
 
 @dataclass(frozen=True)
-class NewReceivable:
-    """Give the purchase at `index` a link; split it into `parts` if any."""
+class _SuggestionForEntry:
+    """What every suggestion has: the entry it was made for.
+
+    `index` is the entry's position in the `new` list given to
+    `suggest_links`. `entry` is that transaction as `suggest_links` saw it,
+    which `apply_suggestions` checks against the entry at `index`. It is
+    keyword-only and left out of `repr`.
+    """
 
     index: int
+    entry: Transaction = field(kw_only=True, repr=False)
+
+
+@dataclass(frozen=True)
+class NewReceivable(_SuggestionForEntry):
+    """Give the purchase at `index` a link; split it into `parts` if any."""
+
     link: str
     parts: tuple[tuple[str, Decimal], ...]
 
 
 @dataclass(frozen=True)
-class Settlement:
+class Settlement(_SuggestionForEntry):
     """The credit at `index` settles these links."""
 
-    index: int
     allocations: tuple[Allocation, ...]
 
 
 @dataclass(frozen=True)
-class Review:
+class Review(_SuggestionForEntry):
     """A person decides about the entry at `index`.
 
     Either it is a credit that could settle any of `options`, or `options` is
@@ -65,7 +77,6 @@ class Review:
     suggested.
     """
 
-    index: int
     options: tuple[tuple[Allocation, ...], ...]
 
 
@@ -156,7 +167,7 @@ def _suggest_purchase(
         debits.extend(
             _Debit(_posting_payer(tx, p.posting), tx.date, p.amount) for p in postings
         )
-    return NewReceivable(index, link, parts)
+    return NewReceivable(index, link, parts, entry=tx)
 
 
 def _suggest_credit(
@@ -174,9 +185,9 @@ def _suggest_credit(
             ledger.credits[(allocation.link, currency)].append(
                 _Credit(payer, allocation.amount)
             )
-        return Settlement(index, match.unique)
+        return Settlement(index, match.unique, entry=tx)
     if match.options:
-        return Review(index, match.options)
+        return Review(index, match.options, entry=tx)
     return None
 
 
@@ -224,7 +235,7 @@ def suggest_links(
     suggestions: list[Suggestion] = []
     for index, tx in transactions:
         if not tx.links and _has_unbooked_amount(tx, account):
-            suggestions.append(Review(index, ()))
+            suggestions.append(Review(index, (), entry=tx))
             continue
         postings = _ar_postings(tx, account)
         if not postings:
@@ -311,19 +322,28 @@ def apply_suggestions[EntryT](
       `receivable-candidates` metadata, such as `"a | b+c"`: links of one
       option joined by `+`, options by ` | `.
 
-    `new` must be the list `suggest_links` was given, in the same order,
-    because suggestions refer to entries by position. Suggestions may be
-    dropped, but a `Settlement` may name a link from a `NewReceivable` in the
-    same batch: keep both or drop both. Raises ValueError if a suggestion
-    doesn't point at a transaction in `new`, which means it was made for a
-    different list.
+    `new` must be the list `suggest_links` was given, in the same order and
+    unchanged, because suggestions refer to entries by position. A copy is
+    fine: entries are compared by value. Suggestions may be dropped, but a
+    `Settlement` may name a link from a `NewReceivable` in the same batch:
+    keep both or drop both.
+
+    Raises ValueError if the entry at a suggestion's `index` isn't equal to
+    its `entry`: the list was reordered, filtered or edited since
+    `suggest_links`, or is a different list. A second suggestion for the same
+    entry raises it too, since the first one changed the entry. `new` itself
+    is never changed.
     """
     result = list(new)
     for suggestion in suggestions:
         in_range = 0 <= suggestion.index < len(result)
-        tx = result[suggestion.index] if in_range else None
-        if not isinstance(tx, Transaction):
-            raise ValueError(f"suggestion {suggestion} does not point at a transaction")
-        # The entry at this index is a Transaction, so the element type admits one.
-        result[suggestion.index] = cast(EntryT, _apply_one(tx, suggestion, account))
+        if not in_range or result[suggestion.index] != suggestion.entry:
+            raise ValueError(
+                f"suggestion {suggestion} was made for a different entry"
+                f" than the one at index {suggestion.index}"
+            )
+        applied = _apply_one(suggestion.entry, suggestion, account)
+        # The entry at this index equals a Transaction, so the element type
+        # admits one.
+        result[suggestion.index] = cast(EntryT, applied)
     return result

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 from decimal import Decimal
 
 import pytest
@@ -90,7 +91,10 @@ def test_new_debit_gets_a_link_and_the_learned_split() -> None:
 
     assert suggestions == [
         NewReceivable(
-            0, "new1", (("Insurer", D("160.00")), ("Employer plan", D("40.00")))
+            0,
+            "new1",
+            (("Insurer", D("160.00")), ("Employer plan", D("40.00"))),
+            entry=new[0],
         )
     ]
     (tx,) = apply_suggestions(new, suggestions)
@@ -111,7 +115,7 @@ def test_new_debit_without_history_only_gets_a_link() -> None:
 """,
     )
 
-    assert suggestions == [NewReceivable(0, "new1", ())]
+    assert suggestions == [NewReceivable(0, "new1", (), entry=new[0])]
     (tx,) = apply_suggestions(new, suggestions)
     assert tx.links == frozenset({"new1"})
     assert _ar_postings(tx) == [(D("50.00"), {})]
@@ -127,7 +131,7 @@ def test_payee_that_refunds_itself_needs_no_expect_from() -> None:
   Liabilities:Card           30.00 CAD
   Assets:AccountsReceivable -30.00 CAD
 """
-    _, suggestions = _suggest(
+    new, suggestions = _suggest(
         history,
         """
 2026-03-01 * "Store" "purchase"
@@ -136,7 +140,7 @@ def test_payee_that_refunds_itself_needs_no_expect_from() -> None:
 """,
     )
 
-    assert suggestions == [NewReceivable(0, "new1", ())]
+    assert suggestions == [NewReceivable(0, "new1", (), entry=new[0])]
 
 
 def test_payee_paid_back_by_one_other_payer_gets_expect_from() -> None:
@@ -165,7 +169,7 @@ def test_payee_paid_back_by_one_other_payer_gets_expect_from() -> None:
 
 
 def test_debit_that_already_names_its_payer_is_not_split() -> None:
-    _, suggestions = _suggest(
+    new, suggestions = _suggest(
         PAID_VISIT,
         """
 2026-03-01 * "Clinic" "visit"
@@ -175,7 +179,7 @@ def test_debit_that_already_names_its_payer_is_not_split() -> None:
 """,
     )
 
-    assert suggestions == [NewReceivable(0, "new1", ())]
+    assert suggestions == [NewReceivable(0, "new1", (), entry=new[0])]
 
 
 def test_debit_already_split_into_parts_keeps_its_parts() -> None:
@@ -189,7 +193,7 @@ def test_debit_already_split_into_parts_keeps_its_parts() -> None:
 """,
     )
 
-    assert suggestions == [NewReceivable(0, "new1", ())]
+    assert suggestions == [NewReceivable(0, "new1", (), entry=new[0])]
     (tx,) = apply_suggestions(new, suggestions)
     assert _ar_postings(tx) == [(D("100.00"), {}), (D("100.00"), {})]
 
@@ -212,7 +216,7 @@ def test_credit_matching_one_open_part_gets_its_link() -> None:
 """,
     )
 
-    assert suggestions == [Settlement(0, (Allocation("v1", D("35.00")),))]
+    assert suggestions == [Settlement(0, (Allocation("v1", D("35.00")),), entry=new[0])]
     (tx,) = apply_suggestions(new, suggestions)
     assert tx.links == frozenset({"v1"})
     assert _ar_postings(tx) == [(D("-35.00"), {})]
@@ -268,8 +272,8 @@ def test_purchase_and_refund_in_the_same_batch_find_each_other() -> None:
     suggestions = list(suggest_links([], [refund, purchase], _Links()))
 
     assert suggestions == [
-        NewReceivable(1, "new1", ()),
-        Settlement(0, (Allocation("new1", D("80.00")),)),
+        NewReceivable(1, "new1", (), entry=purchase),
+        Settlement(0, (Allocation("new1", D("80.00")),), entry=refund),
     ]
 
 
@@ -290,14 +294,14 @@ def test_two_credits_never_settle_the_same_part() -> None:
   Assets:Bank                152.00 CAD
   Assets:AccountsReceivable -152.00 CAD
 """
-    _, suggestions = _suggest(
+    new, suggestions = _suggest(
         existing,
         credit.format(day="20") + credit.format(day="21") + credit.format(day="22"),
     )
 
     assert suggestions == [
-        Settlement(0, (Allocation("t1", D("152.00")),)),
-        Settlement(1, (Allocation("t2", D("152.00")),)),
+        Settlement(0, (Allocation("t1", D("152.00")),), entry=new[0]),
+        Settlement(1, (Allocation("t2", D("152.00")),), entry=new[1]),
     ]
 
 
@@ -334,6 +338,7 @@ def test_ambiguous_credit_is_flagged_with_its_candidates() -> None:
                 (Allocation("a", D("10.00")),),
                 (Allocation("b", D("4.00")), Allocation("c", D("6.00"))),
             ),
+            entry=new[0],
         )
     ]
     (tx,) = apply_suggestions(new, suggestions)
@@ -349,7 +354,7 @@ def test_linked_entries_in_the_batch_update_what_is_open() -> None:
   Assets:AccountsReceivable  152.00 CAD
     expect-from: "Insurer"
 """
-    _, suggestions = _suggest(
+    new, suggestions = _suggest(
         existing,
         """
 2026-02-20 * "Insurer" "claim, already linked" ^t1
@@ -371,7 +376,9 @@ def test_linked_entries_in_the_batch_update_what_is_open() -> None:
 """,
     )
 
-    assert suggestions == [Settlement(3, (Allocation("t9", D("152.00")),))]
+    assert suggestions == [
+        Settlement(3, (Allocation("t9", D("152.00")),), entry=new[3])
+    ]
 
 
 def test_entries_without_a_clear_role_are_left_alone() -> None:
@@ -427,7 +434,7 @@ def test_linked_entry_whose_posting_has_no_single_link_changes_nothing() -> None
   Assets:AccountsReceivable  152.00 CAD
     expect-from: "Insurer"
 """
-    _, suggestions = _suggest(
+    new, suggestions = _suggest(
         existing,
         """
 2026-02-20 * "Insurer" "claim with two links, no receivable metadata" ^t1 ^other
@@ -440,7 +447,9 @@ def test_linked_entry_whose_posting_has_no_single_link_changes_nothing() -> None
 """,
     )
 
-    assert suggestions == [Settlement(1, (Allocation("t1", D("152.00")),))]
+    assert suggestions == [
+        Settlement(1, (Allocation("t1", D("152.00")),), entry=new[1])
+    ]
 
 
 def test_credit_in_two_currencies_is_left_alone() -> None:
@@ -459,10 +468,15 @@ def test_credit_in_two_currencies_is_left_alone() -> None:
 
 
 def test_apply_rejects_a_suggestion_for_another_entry_list() -> None:
+    (purchase,) = _txs("""
+2026-02-20 * "Shop" "purchase"
+  Liabilities:Card          -20.00 CAD
+  Assets:AccountsReceivable  20.00 CAD
+""")
     entries, _, _ = loader.load_string(HEADER)
 
-    with pytest.raises(ValueError, match="does not point at a transaction"):
-        apply_suggestions(entries, [NewReceivable(0, "x", ())])
+    with pytest.raises(ValueError, match="made for a different entry"):
+        apply_suggestions(entries, [NewReceivable(0, "x", (), entry=purchase)])
 
 
 @pytest.mark.parametrize("index", [1, -1], ids=["past-the-end", "negative"])
@@ -473,8 +487,49 @@ def test_apply_rejects_a_suggestion_outside_the_entry_list(index: int) -> None:
   Assets:AccountsReceivable  20.00 CAD
 """)
 
-    with pytest.raises(ValueError, match="does not point at a transaction"):
-        apply_suggestions(new, [NewReceivable(index, "x", ())])
+    with pytest.raises(ValueError, match="made for a different entry"):
+        apply_suggestions(new, [NewReceivable(index, "x", (), entry=new[0])])
+
+
+TWO_PURCHASES = """
+2026-02-20 * "Shop" "first"
+  Liabilities:Card          -20.00 CAD
+  Assets:AccountsReceivable  20.00 CAD
+
+2026-02-21 * "Store" "second"
+  Liabilities:Card          -30.00 CAD
+  Assets:AccountsReceivable  30.00 CAD
+"""
+
+
+def test_apply_rejects_entries_reordered_since_suggesting() -> None:
+    new, suggestions = _suggest("", TWO_PURCHASES)
+
+    with pytest.raises(ValueError, match="made for a different entry"):
+        apply_suggestions(new[::-1], suggestions)
+
+
+def test_apply_rejects_an_entry_edited_since_suggesting() -> None:
+    new, suggestions = _suggest("", TWO_PURCHASES)
+    edited = [new[0]._replace(narration="edited"), new[1]]
+
+    with pytest.raises(ValueError, match="made for a different entry"):
+        apply_suggestions(edited, suggestions)
+
+
+def test_apply_rejects_a_second_suggestion_for_the_same_entry() -> None:
+    new, suggestions = _suggest("", TWO_PURCHASES)
+
+    with pytest.raises(ValueError, match="made for a different entry"):
+        apply_suggestions(new, [suggestions[0], suggestions[0]])
+
+
+def test_apply_accepts_an_unchanged_copy_of_the_entries() -> None:
+    new, suggestions = _suggest("", TWO_PURCHASES)
+
+    first, second = apply_suggestions(copy.deepcopy(new), suggestions)
+
+    assert (first.links, second.links) == (frozenset({"new1"}), frozenset({"new2"}))
 
 
 def test_suggestions_count_positions_among_all_new_entries() -> None:
@@ -486,10 +541,12 @@ def test_suggestions_count_positions_among_all_new_entries() -> None:
   Assets:AccountsReceivable  50.00 CAD
 """)
     assert not errors, errors
+    _, pending = new
+    assert isinstance(pending, Transaction)
 
     suggestions = suggest_links([], new, _Links())
 
-    assert suggestions == [NewReceivable(1, "new1", ())]
+    assert suggestions == [NewReceivable(1, "new1", (), entry=pending)]
     _, purchase = apply_suggestions(new, suggestions)
     assert isinstance(purchase, Transaction)
     assert purchase.links == frozenset({"new1"})
@@ -535,7 +592,7 @@ def test_entry_with_an_unbooked_receivable_amount_is_flagged(
 ) -> None:
     suggestions = suggest_links([], [unbooked], _Links())
 
-    assert suggestions == [Review(0, ())]
+    assert suggestions == [Review(0, (), entry=unbooked)]
     (tx,) = apply_suggestions([unbooked], suggestions)
     assert tx.flag == "!"
     assert "receivable-candidates" not in tx.meta

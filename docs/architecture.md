@@ -101,7 +101,7 @@ stateDiagram-v2
 
 ## Importer integration
 
-The decision record is [ADR 0002](adr/0002-importer-matching.md).
+The decision records are [ADR 0002](adr/0002-importer-matching.md) for the matching rules and [ADR 0004](adr/0004-suggestions-carry-their-entry.md) for how suggestions point at entries.
 
 An importer produces new entries before they're written to the ledger. [`suggest_links`](../src/beancount_receivables/suggest.py) takes the existing entries and the new ones and returns suggestions, and [`apply_suggestions`](../src/beancount_receivables/suggest.py) returns the new entries with them applied. Their docstrings say what each kind of entry gets. The importer decides which suggestions to keep, and supplies its own link format through a `new_link` function. The package never edits files. The README's [importer examples](../README.md#using-it-from-an-importer) show a run on the demo ledger.
 
