@@ -52,3 +52,12 @@ The hooks are defined in [`.pre-commit-config.yaml`](.pre-commit-config.yaml), a
 - **On each commit**, a hook scans the staged changes for secrets. Each other check runs only when the commit changes the kinds of files the config lists for it, so after a change to documentation alone, run the checks yourself.
 - **Before each push**, a hook scans the whole history and all commit messages.
 - **In CI**, on every push to `main` and every pull request, every check above runs on all files, and `uv sync --all-extras --locked` does the lock check. Its `ruff format --check` fails on unformatted code instead of fixing it. CI covers commits made without the hooks.
+
+## Releasing
+
+Releases are published by [`release.yml`](.github/workflows/release.yml) with PyPI's trusted publishing, so no token is stored. Only the maintainer releases.
+
+1. Set `version` in [`pyproject.toml`](pyproject.toml), run `uv lock`, and merge the change to `main`.
+2. Tag the merged commit on `main` with `v` and the version, such as `v0.2.0`, and push the tag. The workflow fails if the tag isn't on `main` or doesn't match the version.
+3. The workflow builds once and uploads to TestPyPI. Check the page it links to: the screenshot, the links, and in-page links such as `#common-cases`.
+4. Approve the `pypi` deployment in the workflow run to upload the same files to PyPI. If the TestPyPI page is wrong, reject it, fix the problem, and release the next patch version: neither index accepts a version twice.
