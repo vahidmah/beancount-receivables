@@ -81,5 +81,5 @@ Each fact has one owner. Other documents link to the owner instead of repeating 
 ## Git and releases
 
 - Agents don't commit, push, tag, change the version or publish to PyPI unless the maintainer asks.
-- When a commit is made, by a contributor or by an agent that was asked to, it holds one focused change. Write the subject in the imperative, and use the body to explain why.
+- When a commit is made, by a contributor or by an agent that was asked to, it holds one focused change. Write the subject in the imperative, and use the body to explain why. Don't restate what the issue, an ADR or a docstring holds: link to it.
 - Versions follow semantic versioning. The package is alpha (`0.x`) until its configuration keys and metadata names are stable.
