@@ -1,10 +1,4 @@
-"""Learn how payers share a payee's receivables, and apply that to new amounts.
-
-A split comes from the most recent item of a payee that payers paid in full:
-every credit came from a cash or card account (Assets or Liabilities), never
-a write-off to an expense. Items before the plugin's cutoff count too, since
-learning wants as much history as there is.
-"""
+"""Learn how payers share a payee's receivables, and apply that to new amounts."""
 
 from __future__ import annotations
 
@@ -29,6 +23,8 @@ _CASH_ROOTS = ("Assets:", "Liabilities:")
 
 @dataclass(frozen=True)
 class Share:
+    """One payer's fraction of an item; a split's fractions sum to 1."""
+
     payer: str
     fraction: Decimal
 
@@ -79,7 +75,19 @@ def learn_splits(
 ) -> dict[str, tuple[Share, ...]]:
     """Map each payee, by `payer_key`, to how its last fully paid item was shared.
 
-    Payees without such an item are absent.
+    Items are grouped as in `analyze_receivables`, by link and currency.
+    Postings whose link can't be found are ignored. Every entry passed counts,
+    whatever its date: there is no cutoff.
+
+    An item's payee is that of its first debit (the payee, else the narration,
+    as in `analyze_receivables`), and a credit's payer is its payee in the
+    same way. An item is fully paid when its credits equal its debits and
+    every credit is a payment: each of the credit's other postings is to an
+    `Assets:` or `Liabilities:` account. An item with any other credit, such
+    as a write-off to an expense, is skipped. The last item is the one with
+    the latest first debit, then the greatest link. Each payer's share is
+    what it paid over what was owed, in the order of each payer's first
+    credit. Payees without a fully paid item are absent.
     """
     latest: dict[str, tuple[date, str, _History]] = {}
     for (link, _), item in _histories(entries, account).items():
