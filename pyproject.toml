@@ -7,6 +7,10 @@ requires-python = ">=3.13"
 license = "MIT"
 license-files = ["LICENSE"]
 keywords = ["beancount", "fava", "refunds", "reimbursements", "receivables", "plaintext-accounting"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Programming Language :: Python :: 3.13",
+]
 dependencies = [
     "beancount>=3.0,<4",
 ]
