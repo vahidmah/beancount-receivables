@@ -3,6 +3,7 @@ from __future__ import annotations
 from datetime import date
 from pathlib import Path
 
+import pytest
 from beancount import loader
 
 from beancount_receivables import ReceivablesConfig
@@ -50,14 +51,28 @@ def test_plugin_uses_injected_clock() -> None:
     assert len(late) == 1
 
 
-def test_plugin_reports_invalid_config_without_crashing() -> None:
+@pytest.mark.parametrize(
+    ("config_str", "message"),
+    [
+        pytest.param("{'days': 3}", "needs a 'cutoff' date", id="missing cutoff"),
+        pytest.param(
+            "{{'cutoff': '2026-01-01'}}", "must look like", id="doubled braces"
+        ),
+        pytest.param(
+            "{'typo': 1, 2: 3}", "unknown receivables config keys", id="mixed key types"
+        ),
+    ],
+)
+def test_plugin_reports_invalid_config_without_crashing(
+    config_str: str, message: str
+) -> None:
     entries, _, options = loader.load_string(BODY)
 
-    returned, errors = open_receivables(entries, options, "{'days': 3}")
+    returned, errors = open_receivables(entries, options, config_str)
 
     assert returned is entries
     (error,) = errors
-    assert "cutoff" in error.message
+    assert message in error.message
 
 
 def test_config_is_read_from_the_plugin_line() -> None:
