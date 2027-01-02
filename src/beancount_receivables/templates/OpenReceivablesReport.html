@@ -1,13 +1,17 @@
-{% set report = extension.receivables() %}
-{% set tracked = report.tracked_outstanding() %}
-{% set untracked = report.untracked_balance() %}
 <style>
   .ar-wrap table { width: 100%; }
   .ar-wrap td.num, .ar-wrap th.num { text-align: right; }
-  .ar-overdue { color: #b91c1c; font-weight: 600; }
+  .ar-overdue, .ar-error { color: #b91c1c; font-weight: 600; }
   .ar-summary { width: auto !important; margin-bottom: 1rem; }
   .ar-part { display: block; }
 </style>
+{% set config_error = extension.config_error() %}
+{% if config_error %}
+<p class="ar-error">Expected refunds can't be listed: {{ config_error }}</p>
+{% else %}
+{% set report = extension.receivables() %}
+{% set tracked = report.tracked_outstanding() %}
+{% set untracked = report.untracked_balance() %}
 <div class="ar-wrap">
   <table class="ar-summary">
     <thead>
@@ -77,3 +81,4 @@
   <p>No linking problems.</p>
   {% endif %}
 </div>
+{% endif %}

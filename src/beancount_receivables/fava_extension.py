@@ -37,10 +37,22 @@ class OpenReceivablesReport(FavaExtensionBase):
         config = plugin.config_from_options(self.ledger.options)
         if config is None:
             raise ValueError(
-                f'enable it with: plugin "{plugin.__name__}" '
+                f"the ledger has no {plugin.__name__} line. "
+                f'Add one, for example: plugin "{plugin.__name__}" '
                 "\"{'cutoff': 'YYYY-MM-DD', 'days': 30}\""
             )
         return config
+
+    def config_error(self) -> str | None:
+        """The message of `receivables_config`'s ValueError, or None if it has none.
+
+        The page shows it, because a template can't catch the exception.
+        """
+        try:
+            self.receivables_config()
+        except ValueError as exc:
+            return str(exc)
+        return None
 
     def receivables(self, today: date | None = None) -> ReceivablesReport:
         """The report as of `today`, else the real date.
