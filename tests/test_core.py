@@ -403,14 +403,23 @@ def test_parse_config(config_str: str, expected: ReceivablesConfig) -> None:
     [
         (None, "config is required"),
         ("", "config is required"),
-        ("not a dict", "not a dict literal"),
-        ("['cutoff']", "must be a dict"),
+        ("cutoff 2026-11-01", "must look like {'cutoff': "),
+        (
+            "{{'cutoff': '2026-11-01'}}",
+            "must look like {'cutoff': 'YYYY-MM-DD', 'days': 30}, "
+            "not {{'cutoff': '2026-11-01'}}",
+        ),
+        ("['cutoff']", "'days': 30}, not ['cutoff']"),
         ("{'days': 30}", "needs a 'cutoff' date"),
         ("{'cutoff': 'yesterday'}", "invalid receivables cutoff"),
         ("{'cutoff': '2026-11-01', 'days': -1}", "'days' must be"),
         ("{'cutoff': '2026-11-01', 'days': 'thirty'}", "'days' must be"),
         ("{'cutoff': '2026-11-01', 'days': True}", "'days' must be"),
         ("{'cutoff': '2026-11-01', 'typo': 1}", "unknown receivables config keys"),
+        (
+            "{'cutoff': '2026-11-01', 'typo': 1, 2: 3}",
+            "unknown receivables config keys: ['typo', 2]",
+        ),
         ("{'cutoff': '2026-11-01', 'account': 'NoColon'}", "'account' must be"),
         ("{'cutoff': '2026-11-01', 'account': 3}", "'account' must be"),
     ],

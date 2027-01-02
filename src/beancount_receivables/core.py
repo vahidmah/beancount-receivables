@@ -160,17 +160,21 @@ def parse_config(config_str: str | None) -> ReceivablesConfig:
             "receivables config is required, e.g. "
             "\"{'cutoff': '2026-10-01', 'days': 30}\""
         )
+    malformed = (
+        "receivables config must look like {'cutoff': 'YYYY-MM-DD', 'days': 30}, "
+        f"not {config_str}"
+    )
     try:
         raw = ast.literal_eval(config_str)
-    except (ValueError, SyntaxError) as exc:
-        raise ValueError(
-            f"receivables config is not a dict literal: {config_str!r}"
-        ) from exc
+    except (ValueError, SyntaxError, TypeError) as exc:
+        raise ValueError(malformed) from exc
     if not isinstance(raw, dict):
-        raise ValueError(f"receivables config must be a dict: {config_str!r}")
+        raise ValueError(malformed)
     unknown = set(raw) - _CONFIG_KEYS
     if unknown:
-        raise ValueError(f"unknown receivables config keys: {sorted(unknown)}")
+        raise ValueError(
+            f"unknown receivables config keys: {sorted(unknown, key=repr)}"
+        )
     if "cutoff" not in raw:
         raise ValueError("receivables config needs a 'cutoff' date")
     try:
