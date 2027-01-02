@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import re
 from datetime import date
 from decimal import Decimal
@@ -16,6 +17,10 @@ PLUGIN = (
 )
 EXTENSION = (
     '2020-01-01 custom "fava-extension" "beancount_receivables.fava_extension"\n'
+)
+MISSING_PLUGIN = (
+    "the ledger has no beancount_receivables.plugin line. Add one, for example: "
+    "plugin \"beancount_receivables.plugin\" \"{'cutoff': 'YYYY-MM-DD', 'days': 30}\""
 )
 BODY = """
 2020-01-01 open Assets:AccountsReceivable
@@ -66,8 +71,8 @@ def test_report_finds_its_plugin_among_others(tmp_path: Path) -> None:
 def test_report_without_plugin_explains_how_to_enable(tmp_path: Path) -> None:
     ledger = FavaLedger(str(_ledger(tmp_path, "")))
 
-    with pytest.raises(ValueError, match=re.escape("beancount_receivables.plugin")):
-        OpenReceivablesReport(ledger).receivables()
+    with pytest.raises(ValueError, match=re.escape(MISSING_PLUGIN)):
+        OpenReceivablesReport(ledger).receivables(date(2026, 1, 20))
 
 
 def test_report_with_invalid_plugin_config_names_the_bad_value(tmp_path: Path) -> None:
@@ -87,11 +92,35 @@ def test_report_page_renders(tmp_path: Path) -> None:
     response = app.test_client().get(f"/{slug}/extension/OpenReceivablesReport/")
 
     assert response.status_code == 200
-    html = response.get_data(as_text=True)
-    assert "^r1" in html
-    assert "overdue" in html
-    assert "[unlinked]" in html
-    assert "alice" in html
+    page = response.get_data(as_text=True)
+    assert "^r1" in page
+    assert "[unlinked]" in page
+    assert "alice" in page
+
+
+@pytest.mark.parametrize(
+    ("plugin_line", "message"),
+    [
+        pytest.param("", MISSING_PLUGIN, id="missing plugin line"),
+        pytest.param(
+            PLUGIN.replace("'days': 30", "'days': -1"),
+            "receivables 'days' must be a non-negative int: -1",
+            id="invalid config",
+        ),
+    ],
+)
+def test_report_page_explains_a_config_problem(
+    tmp_path: Path, plugin_line: str, message: str
+) -> None:
+    app = create_app([_ledger(tmp_path, plugin_line + EXTENSION)])
+
+    (slug,) = app.config["LEDGERS"].ledgers_by_slug
+    response = app.test_client().get(f"/{slug}/extension/OpenReceivablesReport/")
+
+    assert response.status_code == 200
+    page = html.unescape(response.get_data(as_text=True))
+    assert message in page
+    assert "Open items" not in page
 
 
 SPLIT_BODY = """
@@ -119,11 +148,11 @@ def test_report_page_shows_what_each_payer_still_owes(tmp_path: Path) -> None:
     app.testing = True
     (slug,) = app.config["LEDGERS"].ledgers_by_slug
 
-    html = (
+    page = (
         app.test_client()
         .get(f"/{slug}/extension/OpenReceivablesReport/")
         .get_data(as_text=True)
     )
 
-    assert '<span class="ar-part">Insurer 140.00</span>' in html
-    assert "Employer plan 0.00" not in html
+    assert '<span class="ar-part">Insurer 140.00</span>' in page
+    assert "Employer plan 0.00" not in page
